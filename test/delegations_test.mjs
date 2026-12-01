@@ -1,5 +1,7 @@
+import { createServer } from "http";
+
 import test from "ava";
-import { Wallet } from "ethers";
+import { Wallet, utils } from "ethers";
 
 import { sign, validate, toDigest } from "../src/id.mjs";
 import {
@@ -105,6 +107,112 @@ test("a delegation is signed by the identity and holds the signer's signature", 
   t.is(signature.length, 2 + 65 * 2);
   t.throws(() => validate({ ...rest, authorization: `${signature}00` }));
   t.throws(() => validate({ ...rest, authorization: signature.slice(0, -2) }));
+});
+
+// NOTE: A smart wallet's contract decides whether its signature is valid,
+// and it can answer differently every time it's asked. If every node asked
+// it, its owner could make one node take a delegation and the next reject it
+// for good, and their tries would never match again.
+test("a smart wallet's delegation is taken once a sequencer commit lists it", async (t) => {
+  // An RPC whose ERC-1271 check says what `valid` says.
+  let valid = true;
+  let asked = 0;
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk));
+    request.on("end", () => {
+      const { id, method } = JSON.parse(body);
+      if (method === "eth_call") asked += 1;
+      const result = method === "eth_call" && valid ? "0x01" : "0x00";
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.teardown(() => server.close());
+  const rpc = `http://127.0.0.1:${server.address().port}`;
+
+  const wallet = `0x${"c0de".repeat(10)}`;
+  const signer = Wallet.createRandom();
+  const message = {
+    ...create({
+      identity: wallet,
+      signer: signer.address,
+      authorization: await authorization(signer, wallet, T),
+      authorize: true,
+      timestamp: T,
+    }),
+    signature: `0x${"ab".repeat(65)}`,
+  };
+  const id = `0x${toDigest(message).index.slice(-64)}`;
+  const no = () => false;
+  const rejected = { message: /didn't sign the delegation/ };
+
+  // A node that isn't the sequencer doesn't ask the wallet, whatever it
+  // would say, and rejects the delegation until a sequencer commit lists it.
+  await t.throwsAsync(
+    verify(message, rpc, { listed: no, sequencer: no }),
+    rejected,
+  );
+  t.is(asked, 0);
+  const listed = (listing) => listing === id;
+  t.is(
+    utils.getAddress(wallet),
+    await verify(message, rpc, { listed, sequencer: no }),
+  );
+  // Then it doesn't matter what the wallet says by now, or that the node
+  // has no RPC for it.
+  valid = false;
+  t.is(
+    utils.getAddress(wallet),
+    await verify(message, "", { listed, sequencer: no }),
+  );
+  t.is(asked, 0);
+
+  // A listing is for the whole message: another signature or identity has
+  // another ID.
+  const other = { ...message, signature: `0x${"cd".repeat(65)}` };
+  await t.throwsAsync(verify(other, rpc, { listed, sequencer: no }), rejected);
+  const renamed = {
+    ...message,
+    identity: wallet.toUpperCase().replace("X", "x"),
+  };
+  await t.throwsAsync(
+    verify(renamed, rpc, { listed, sequencer: no }),
+    rejected,
+  );
+  // And only for the identity's signature: the signer's is still checked.
+  const stranger = Wallet.createRandom();
+  const unauthorized = {
+    ...message,
+    authorization: await authorization(stranger, wallet, T),
+  };
+  await t.throwsAsync(
+    verify(unauthorized, rpc, { listed: () => true, sequencer: no }),
+    { message: /signer didn't sign/ },
+  );
+
+  // The sequencer asks the wallet.
+  const yes = () => true;
+  valid = true;
+  t.is(
+    utils.getAddress(wallet),
+    await verify(message, rpc, { listed: no, sequencer: yes }),
+  );
+  t.is(asked, 1);
+  valid = false;
+  await t.throwsAsync(
+    verify(message, rpc, { listed: no, sequencer: yes }),
+    rejected,
+  );
+  await t.throwsAsync(
+    verify(message, "", { listed: no, sequencer: yes }),
+    rejected,
+  );
+
+  // By default a node isn't the sequencer and reads no commits.
+  valid = true;
+  await t.throwsAsync(verify(message, rpc), rejected);
 });
 
 // NOTE: POST /api/v1/list and the startup's delegations table read messages

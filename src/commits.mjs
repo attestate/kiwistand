@@ -281,6 +281,23 @@ export function late(index) {
     );
 }
 
+// The genesis' block time, or undefined without commits or before the
+// genesis.
+export function genesisTime() {
+  if (!enabled()) return undefined;
+  genesisCommit ??= cache.sequencerCommitAfter(0);
+  return genesisCommit?.time;
+}
+
+// Whether a sequencer commit lists the message `id`. An include() doesn't
+// count: anyone can send one, and its IDs are the hashes of whatever bytes it
+// carries. Only the sequencer can call commit() (contracts/Inbox.sol), and it
+// only lists messages it took. Once a commit lists an ID, it always does.
+export function sequenced(id) {
+  if (!enabled()) return false;
+  return cache.getListings(id).some(({ sequencer }) => Boolean(sequencer));
+}
+
 // What GET /api/v1/commits answers: how far this node verified the commits.
 export function status() {
   const commits = cache.getCommits();

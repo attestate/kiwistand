@@ -219,6 +219,19 @@ test.serial("whether a message was witnessed in time", (t) => {
   // An include() may be a little before the timestamp: the usual skew.
   t.false(late("includedEarly"));
   t.true(late("includedTooEarly"));
+
+  // Only a sequencer commit's listing lets nodes take a smart wallet's
+  // delegation (src/delegations.mjs): anyone can send an include().
+  t.true(commits.sequenced(id("listed")));
+  t.true(commits.sequenced(id("afterDeadline")));
+  t.false(commits.sequenced(id("includedLast")));
+  t.false(commits.sequenced(id("unlisted")));
+  t.is(commits.genesisTime(), T);
+  // Without the commits, nothing is listed.
+  delete env.ETHEREUM_RPC_URL;
+  t.false(commits.sequenced(id("listed")));
+  t.is(commits.genesisTime(), undefined);
+  env.ETHEREUM_RPC_URL = "http://127.0.0.1:8545";
 });
 
 test("the sequencer commits at most once per UTC hour", async (t) => {
