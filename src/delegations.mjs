@@ -201,9 +201,15 @@ export const HISTORY = Symbol("history");
 // for resolveIdentity of @attestate/delegator2. Under HISTORY, every signer's
 // delegations by timestamp, for `resolve`. `base` are signers to identities
 // from before the protocol's delegations, `rows` the delegation messages
-// ({index, signer, identity, authorize}) and `late` tells whether a message
-// (its index) wasn't witnessed in time.
-export function build(base, rows, late = () => false) {
+// ({index, signer, identity, authorize}), `late` tells whether a message
+// (its index) wasn't witnessed in time and `beforeGenesis` whether it's dated
+// up to the genesis (src/commits.mjs).
+export function build(
+  base,
+  rows,
+  late = () => false,
+  beforeGenesis = () => false,
+) {
   const signers = new Map();
   for (const [signer, identity] of Object.entries(base)) {
     signers.set(utils.getAddress(signer), [
@@ -230,7 +236,12 @@ export function build(base, rows, late = () => false) {
     const identity = attribute(entries, Infinity);
     if (identity) delegations[signer] = identity;
   }
-  delegations[HISTORY] = { signers, late, lateDelegations: new Map() };
+  delegations[HISTORY] = {
+    signers,
+    late,
+    beforeGenesis,
+    lateDelegations: new Map(),
+  };
   return delegations;
 }
 
@@ -272,7 +283,16 @@ function lateDelegation(history, at) {
   const [, index] = at;
   const known = history.lateDelegations?.get(index);
   if (known !== undefined) return known;
-  const late = history.late(index);
+  // NOTE: A delegation message dated up to the genesis doesn't count either.
+  // Such a message is only late once a sequencer commit lists it
+  // (commits.late), as nodes can't tell whether it was in the genesis set.
+  // Until then, an hour or more, it would count, and for every message its
+  // signer ever signed. A stolen or revoked key could sign one delegation
+  // after the other to a fresh identity, each dated just after
+  // MIN_TIMESTAMP_SECS, and that identity would hold the key's messages and
+  // karma nearly all the time. The delegations from before the genesis are
+  // the snapshot's (`base` in `build`), which aren't messages and count.
+  const late = Boolean(history.beforeGenesis?.(index)) || history.late(index);
   history.lateDelegations?.set(index, late);
   return late;
 }
@@ -288,7 +308,12 @@ export function timeless(delegations) {
   if (!history) return delegations;
   return {
     ...delegations,
-    [HISTORY]: { ...history, late: () => false, lateDelegations: new Map() },
+    [HISTORY]: {
+      ...history,
+      late: () => false,
+      beforeGenesis: () => false,
+      lateDelegations: new Map(),
+    },
   };
 }
 

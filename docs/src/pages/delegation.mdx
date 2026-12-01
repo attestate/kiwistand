@@ -167,7 +167,11 @@ aren't witnessed in time, and they count for the key. Until a sequencer
 commit after the message's timestamp + 1 hour exists, the message is pending
 and counts by its timestamp; when that commit lands, the node credits the
 messages that weren't witnessed in time to their signers. Messages dated up
-to the genesis are final. A node without the RPC goes by timestamps only.
+to the genesis are final, with one exception: a delegation message dated up
+to the genesis never counts, as a stolen key could backdate one past it.
+The delegations from before the genesis are the
+[snapshot's](#from-op-mainnet-to-the-protocol). A node without the RPC goes
+by timestamps only.
 
 A node resolves the signer of a message when it adds it, when it lists
 messages ([`POST /api/v1/list`](/http-api#post-apiv1list) returns each

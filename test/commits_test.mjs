@@ -227,10 +227,16 @@ test.serial("whether a message was witnessed in time", (t) => {
   t.false(commits.sequenced(id("includedLast")));
   t.false(commits.sequenced(id("unlisted")));
   t.is(commits.genesisTime(), T);
+  // A delegation dated up to the genesis never counts
+  // (src/delegations.mjs), listed or not.
+  t.true(commits.beforeGenesis(messages.early));
+  t.true(commits.beforeGenesis(index("2b", T)));
+  t.false(commits.beforeGenesis(index("2b", T + 1)));
   // Without the commits, nothing is listed.
   delete env.ETHEREUM_RPC_URL;
   t.false(commits.sequenced(id("listed")));
   t.is(commits.genesisTime(), undefined);
+  t.false(commits.beforeGenesis(messages.early));
   env.ETHEREUM_RPC_URL = "http://127.0.0.1:8545";
 });
 

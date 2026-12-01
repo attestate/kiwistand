@@ -289,6 +289,15 @@ export function genesisTime() {
   return genesisCommit?.time;
 }
 
+// Whether the message `index` (a trie key) is dated up to the genesis. A
+// delegation that is never counts (src/delegations.mjs). Without commits or
+// before the genesis, none is.
+export function beforeGenesis(index) {
+  const genesis = genesisTime();
+  if (genesis === undefined) return false;
+  return parseInt(index.slice(0, -64), 16) <= genesis;
+}
+
 // Whether a sequencer commit lists the message `id`. An include() doesn't
 // count: anyone can send one, and its IDs are the hashes of whatever bytes it
 // carries. Only the sequencer can call commit() (contracts/Inbox.sol), and it

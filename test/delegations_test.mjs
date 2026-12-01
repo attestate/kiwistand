@@ -323,6 +323,53 @@ test("a delegation that wasn't witnessed in time doesn't count", (t) => {
   t.is(resolve(blind, lone, at(T + 6, "ef")), thief);
 });
 
+// NOTE: A message dated up to the genesis is only late once a sequencer
+// commit lists it. Until then, a stolen key's delegation backdated past the
+// genesis would count, for every message the key ever signed, and the thief
+// could send the next one as soon as a commit listed the last.
+test("a delegation message dated up to the genesis doesn't count", (t) => {
+  const [alice, bob, thief, old, signer] = Array.from(
+    { length: 5 },
+    () => Wallet.createRandom().address,
+  );
+  const at = (timestamp, byte = "ab") =>
+    `${timestamp.toString(16)}${byte.repeat(32)}`;
+  // The genesis is at T. `old` signs for Alice in the snapshot, the thief
+  // has its key. `signer` was delegated after the genesis.
+  const rows = [
+    { index: at(T - 1000, "cd"), signer: old, identity: thief, authorize: 1 },
+    { index: at(T, "ce"), signer: old, identity: thief, authorize: 1 },
+    { index: at(T - 500, "cf"), signer: old, identity: alice, authorize: 0 },
+    { index: at(T + 10), signer, identity: bob, authorize: 1 },
+    { index: at(T - 1000, "d0"), signer, identity: thief, authorize: 1 },
+  ];
+  // None is late: no sequencer commit has listed the backdated ones yet.
+  const late = () => false;
+  const beforeGenesis = (index) => parseInt(index.slice(0, -64), 16) <= T;
+  const delegations = build({ [old]: alice }, rows, late, beforeGenesis);
+  const of = (address, timestamp) =>
+    resolve(delegations, address, at(timestamp, "ef"));
+
+  // The snapshot's delegation counts, before and after the genesis, and the
+  // backdated ones don't, nor a revocation dated up to the genesis.
+  t.is(of(old, T - 2000), alice);
+  t.is(of(old, T - 100), alice);
+  t.is(of(old, T + 100), alice);
+  // A delegation dated after the genesis counts as before.
+  t.is(of(signer, T - 100), bob);
+  t.is(of(signer, T + 100), bob);
+
+  // Whether a node takes a message doesn't depend on it.
+  t.true(keysOf(delegations, thief).includes(old));
+  t.is(resolve(timeless(delegations), old, at(T + 100, "ef")), thief);
+
+  // Without the commits, or before the genesis, every delegation counts by
+  // its timestamp.
+  const before = build({ [old]: alice }, rows, late);
+  t.is(resolve(before, old, at(T + 100, "ef")), thief);
+  t.is(resolve(before, signer, at(T - 100, "ef")), thief);
+});
+
 // NOTE: `late` asks the database. Delegations are free, so asking it about
 // every delegation for every message would let anyone stall a node.
 test("whether a delegation is late is asked once per build", (t) => {

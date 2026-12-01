@@ -181,7 +181,8 @@ up to the genesis' block time that no later sequencer commit lists. Its
 `ids` hold one entry, the keccak-256 of the delegations snapshot,
 [`src/chainstate/delegations.json`](/delegation#from-op-mainnet-to-the-protocol),
 which nodes load and check against it. Every message dated up to the genesis
-is final.
+is final, except that a [delegation](/delegation) message dated up to it
+never counts.
 
 ### Witnessed in time
 

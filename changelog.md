@@ -45,7 +45,9 @@ the Delegation page.
   t + 1 hour or an earlier one, or carried by an `include()` with a block
   time between t (less `MAX_TIMESTAMP_DELTA_SECS`) and t + 1 hour. Until
   such a commit exists, the message is pending and counts by its timestamp.
-  Messages dated up to the genesis are final.
+  Messages dated up to the genesis are final, but a delegation message
+  dated up to it never counts: the delegations from before the genesis are
+  the snapshot's.
 
 #### Commits
 

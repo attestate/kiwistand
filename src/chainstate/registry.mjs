@@ -11,7 +11,7 @@ import { keccak256 } from "viem";
 import log from "../logger.mjs";
 import { purgeCache } from "../cloudflarePurge.mjs";
 import * as cache from "../cache.mjs";
-import { late } from "../commits.mjs";
+import { late, beforeGenesis } from "../commits.mjs";
 import { build, resolve as attribute } from "../delegations.mjs";
 
 const baseURL = `https://news.kiwistand.com:8443`;
@@ -46,7 +46,12 @@ export function snapshot() {
 function rebuild() {
   version = cache.delegationsVersion();
   commitsVersion = cache.commitsVersion();
-  cachedDelegations = build(base, cache.listDelegations(), late);
+  cachedDelegations = build(
+    base,
+    cache.listDelegations(),
+    late,
+    beforeGenesis,
+  );
 }
 
 // Simple initialization function
@@ -103,13 +108,14 @@ export async function recreditIndices(indices) {
 }
 
 // Credits the messages of the signers again whose delegations commits
-// decided weren't witnessed in time since the last call: such a delegation
-// doesn't count (delegations.resolve), whenever the messages are dated.
+// decided weren't witnessed in time since the last call, or are dated up to
+// the genesis now that there is one: such a delegation doesn't count
+// (delegations.resolve), whenever the messages are dated.
 let lateDelegations = new Map();
 export async function recreditDelegations() {
   const now = new Map();
   for (const { index, signer } of cache.listDelegations()) {
-    if (late(index)) now.set(index, signer);
+    if (beforeGenesis(index) || late(index)) now.set(index, signer);
   }
   const signers = new Set();
   for (const [index, signer] of now) {
