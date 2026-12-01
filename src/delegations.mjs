@@ -31,7 +31,9 @@ import {
   EIP712_DELEGATION,
   EIP712_AUTHORIZATION,
 } from "./constants.mjs";
-import { validate } from "./id.mjs";
+import { validate, toDigest } from "./id.mjs";
+import { sequenced, genesisTime } from "./commits.mjs";
+import { enabled as sequencing } from "./sequencer.mjs";
 
 export function create({
   identity,
@@ -68,10 +70,27 @@ export async function authorization(signer, identity, timestamp) {
   );
 }
 
-// The identity that signed a delegation, or throws. EOAs are checked locally;
-// a smart wallet's signature (ERC-1271, or ERC-6492 before it's deployed)
-// needs an RPC of the chain it lives on (SMART_WALLET_RPC_URL).
-export async function verify(message, rpc = env.SMART_WALLET_RPC_URL) {
+// Whether this node checks a smart wallet's signature itself: only the
+// sequencer does, and only for a delegation dated after the genesis. One
+// dated up to it would be in the genesis set on the sequencer alone if the
+// next commit didn't list it, and it never counts anyway.
+function checks(timestamp) {
+  const genesis = genesisTime();
+  return sequencing() && genesis !== undefined && timestamp > genesis;
+}
+
+// The identity that signed a delegation, or throws. EOAs are checked locally.
+// A smart wallet's signature (ERC-1271, or ERC-6492 before it's deployed)
+// can't be: a contract on another chain decides whether it's valid, and it
+// can answer differently every time it's asked. So only the sequencer asks
+// it, over an RPC of the chain it lives on (SMART_WALLET_RPC_URL), and every
+// other node takes such a delegation once a sequencer commit lists its ID
+// (src/commits.mjs). `listed` and `sequencer` are for tests.
+export async function verify(
+  message,
+  rpc = env.SMART_WALLET_RPC_URL,
+  { listed = sequenced, sequencer = checks } = {},
+) {
   validate(message);
   const identity = utils.getAddress(message.identity);
   const signer = utils.getAddress(message.signer);
@@ -112,9 +131,30 @@ export async function verify(message, rpc = env.SMART_WALLET_RPC_URL) {
     // NOTE: Not an ECDSA signature, e.g. a smart wallet's.
   }
   if (recovered === identity) return identity;
-  if (!rpc) throw new Error("The identity didn't sign the delegation");
 
-  const client = createPublicClient({ transport: http(rpc) });
+  // NOTE: Whether a node takes a message must only depend on what every node
+  // sees the same way. If each node asked the wallet, its owner could have it
+  // say yes to one node and no to the next, or a node without the RPC would
+  // never take the delegation, and their tries would never match again; nor
+  // would their communities and whom the signer's messages count for. The
+  // commits are the same for every node, and a listing never goes away, so a
+  // node that rejects the delegation for now takes it once it read the
+  // commit, when a peer offers it again. The ID is the hash of the whole
+  // message, `identity` and `signature` included, so a listing can't stand
+  // for another message.
+  const id = `0x${toDigest(message).index.slice(-64)}`;
+  if (listed(id)) return identity;
+  if (!rpc || !sequencer(timestamp)) {
+    throw new Error("The identity didn't sign the delegation");
+  }
+
+  // NOTE: A short timeout and no retries: this runs in the queue that takes
+  // one message at a time (store.add), and anyone can send a delegation with
+  // a signature that isn't the identity's. With viem's defaults (10 seconds,
+  // 3 retries) each one would hold up every other message for that long.
+  const client = createPublicClient({
+    transport: http(rpc, { timeout: 3000, retryCount: 0 }),
+  });
   const valid = await client.verifyTypedData({
     address: identity,
     domain: EIP712_DOMAIN,
@@ -161,9 +201,15 @@ export const HISTORY = Symbol("history");
 // for resolveIdentity of @attestate/delegator2. Under HISTORY, every signer's
 // delegations by timestamp, for `resolve`. `base` are signers to identities
 // from before the protocol's delegations, `rows` the delegation messages
-// ({index, signer, identity, authorize}) and `late` tells whether a message
-// (its index) wasn't witnessed in time.
-export function build(base, rows, late = () => false) {
+// ({index, signer, identity, authorize}), `late` tells whether a message
+// (its index) wasn't witnessed in time and `beforeGenesis` whether it's dated
+// up to the genesis (src/commits.mjs).
+export function build(
+  base,
+  rows,
+  late = () => false,
+  beforeGenesis = () => false,
+) {
   const signers = new Map();
   for (const [signer, identity] of Object.entries(base)) {
     signers.set(utils.getAddress(signer), [
@@ -190,7 +236,12 @@ export function build(base, rows, late = () => false) {
     const identity = attribute(entries, Infinity);
     if (identity) delegations[signer] = identity;
   }
-  delegations[HISTORY] = { signers, late, lateDelegations: new Map() };
+  delegations[HISTORY] = {
+    signers,
+    late,
+    beforeGenesis,
+    lateDelegations: new Map(),
+  };
   return delegations;
 }
 
@@ -232,7 +283,16 @@ function lateDelegation(history, at) {
   const [, index] = at;
   const known = history.lateDelegations?.get(index);
   if (known !== undefined) return known;
-  const late = history.late(index);
+  // NOTE: A delegation message dated up to the genesis doesn't count either.
+  // Such a message is only late once a sequencer commit lists it
+  // (commits.late), as nodes can't tell whether it was in the genesis set.
+  // Until then, an hour or more, it would count, and for every message its
+  // signer ever signed. A stolen or revoked key could sign one delegation
+  // after the other to a fresh identity, each dated just after
+  // MIN_TIMESTAMP_SECS, and that identity would hold the key's messages and
+  // karma nearly all the time. The delegations from before the genesis are
+  // the snapshot's (`base` in `build`), which aren't messages and count.
+  const late = Boolean(history.beforeGenesis?.(index)) || history.late(index);
   history.lateDelegations?.set(index, late);
   return late;
 }
@@ -248,7 +308,12 @@ export function timeless(delegations) {
   if (!history) return delegations;
   return {
     ...delegations,
-    [HISTORY]: { ...history, late: () => false, lateDelegations: new Map() },
+    [HISTORY]: {
+      ...history,
+      late: () => false,
+      beforeGenesis: () => false,
+      lateDelegations: new Map(),
+    },
   };
 }
 

@@ -31,7 +31,9 @@ the Delegation page.
   identity and the delegation's timestamp in the protocol's domain, so an old
   authorization can't be replayed to take a signer back. A revocation has `authorize: false`
   and `authorization: "0x"`. Smart wallets' signatures (ERC-1271, ERC-6492)
-  are checked over `SMART_WALLET_RPC_URL`; EOAs need no RPC.
+  are checked by the sequencer only, over `SMART_WALLET_RPC_URL`; every
+  other node takes such a delegation once a sequencer commit lists it, so
+  only with `ETHEREUM_RPC_URL`. EOAs need no RPC.
 - **Timestamps decide whom a signer's message counts for**: the identity
   whose latest delegation is dated before it, or the signer itself after a
   revocation dated before it (signed by that identity). Messages a signer
@@ -43,7 +45,9 @@ the Delegation page.
   t + 1 hour or an earlier one, or carried by an `include()` with a block
   time between t (less `MAX_TIMESTAMP_DELTA_SECS`) and t + 1 hour. Until
   such a commit exists, the message is pending and counts by its timestamp.
-  Messages dated up to the genesis are final.
+  Messages dated up to the genesis are final, but a delegation message
+  dated up to it never counts: the delegations from before the genesis are
+  the snapshot's.
 
 #### Commits
 
@@ -91,11 +95,6 @@ the Delegation page.
 
 `ETHEREUM_RPC_URL`, `INBOX_ADDRESS`, `INBOX_BLOCK`, `SEQUENCER_PRIVATE_KEY`
 and `SMART_WALLET_RPC_URL` in `.env-copy`.
-
-#### Open questions
-
-- Should every node check smart wallets' delegations, or trust the sequencer
-  once a commit lists them?
 
 #### Migration
 

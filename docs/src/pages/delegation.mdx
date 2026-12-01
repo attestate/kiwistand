@@ -115,12 +115,18 @@ signer no access to your wallet or its funds.
 A smart wallet (a Coinbase Smart Wallet or Base Account) signs with
 [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271), or
 [ERC-6492](https://eips.ethereum.org/EIPS/eip-6492) before it's deployed.
-Its signature can't be recovered to an address, so nodes check it against
-`identity` with viem's `verifyTypedData` over an RPC of the chain the wallet
-lives on (`SMART_WALLET_RPC_URL`). An EOA's signature is checked without any
-RPC. A node without that RPC doesn't take smart wallets' delegations; whether
-every node should check them, or trust the sequencer once a commit lists
-them, is an open question.
+Its signature can't be recovered to an address, and whether it's valid is up
+to the wallet's contract, which can answer differently each time it's asked.
+If every node asked it, nodes could disagree on a delegation for good. So only
+the sequencer checks it against `identity`, with viem's `verifyTypedData`
+over an RPC of the chain the wallet lives on (`SMART_WALLET_RPC_URL`), and
+only for a delegation dated after the genesis. Every other node takes a smart
+wallet's delegation once a [sequencer commit](/protocol) lists its ID (an
+`include()` isn't enough), so a node without `ETHEREUM_RPC_URL` never takes
+one. Until then it rejects the delegation: send it to the sequencer's node,
+or to the inbox with `include()`, and the other nodes take it from their
+peers after the sequencer's next commit. An EOA's signature is checked
+without any RPC.
 
 ## Revoking
 
@@ -161,7 +167,11 @@ aren't witnessed in time, and they count for the key. Until a sequencer
 commit after the message's timestamp + 1 hour exists, the message is pending
 and counts by its timestamp; when that commit lands, the node credits the
 messages that weren't witnessed in time to their signers. Messages dated up
-to the genesis are final. A node without the RPC goes by timestamps only.
+to the genesis are final, with one exception: a delegation message dated up
+to the genesis never counts, as a stolen key could backdate one past it.
+The delegations from before the genesis are the
+[snapshot's](#from-op-mainnet-to-the-protocol). A node without the RPC goes
+by timestamps only.
 
 A node resolves the signer of a message when it adds it, when it lists
 messages ([`POST /api/v1/list`](/http-api#post-apiv1list) returns each
