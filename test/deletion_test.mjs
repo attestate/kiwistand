@@ -135,7 +135,6 @@ test("deleting a story removes its whole thread", (t) => {
   insert("story", "upvote", "comment", "reaction");
   const removed = insertMessage(del("story", author));
   t.is(removed.kind, "story");
-  t.deepEqual(removed.upvoters, [other]);
   t.deepEqual(present(ids), {
     story: null,
     upvote: null,
@@ -186,6 +185,38 @@ test("older upvotes don't bring a deleted story back, a new submission may", (t)
   const found = findMessage(`kiwi:0x${resubmission.index}`);
   t.is(found.kind, "story");
   t.is(found.href, link);
+});
+
+// In production upvotes reference the story's row, so deleting that row from
+// under a surviving upvote failed and the story stayed.
+test("an upvote that isn't older than the deletion takes over the link", (t) => {
+  const { messages, ids, del, insert, link } = thread("8");
+  const later = { ...messages.upvote, index: hex("f8"), timestamp: 1020 };
+  const latest = {
+    ...messages.upvote,
+    index: hex("g8"),
+    timestamp: 1030,
+    signer: author,
+    identity: author,
+  };
+  insert("story", "upvote", "comment", "reaction");
+  insertMessage(latest);
+  insertMessage(later);
+  const removed = insertMessage(del("story", author));
+  t.is(removed.kind, "story");
+  t.deepEqual(present(ids), {
+    story: null,
+    upvote: null,
+    comment: null,
+    reaction: null,
+  });
+
+  const found = findMessage(`kiwi:0x${later.index}`);
+  t.is(found.kind, "story");
+  t.is(found.href, link);
+  t.is(found.identity, other);
+  t.is(findMessage(`kiwi:0x${latest.index}`).kind, "upvote");
+  t.is(findMessage(`kiwi:0x${latest.index}`).storyId, `kiwi:0x${later.index}`);
 });
 
 test("only messages of type delete are deletions", (t) => {

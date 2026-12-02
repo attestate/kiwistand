@@ -34,8 +34,6 @@ import {
   insertMessage,
   isReactionComment,
   isDeletion,
-  isDeleted,
-  sweptByStoryDeletion,
   findMessage,
   getSubmission,
 } from "./cache.mjs";
@@ -79,15 +77,9 @@ export async function cache(upvotes, comments) {
   // Process upvotes with periodic yields
   for (let i = 0; i < upvotes.length; i++) {
     const { identity, href, type, index, timestamp } = upvotes[i];
-    // NOTE: Neither an upvote its author deleted nor one that went with a
-    // deleted story blocks the voter, just like on a node that didn't restart
-    // (atomicPut, freeMarkers).
-    if (
-      !(index && isDeleted(`kiwi:0x${index}`, identity)) &&
-      !sweptByStoryDeletion(href, timestamp)
-    ) {
-      passes(upvoteID(identity, href, type));
-    }
+    // NOTE: A deleted upvote, or one that went with a deleted story, keeps
+    // its marker (see atomicPut).
+    passes(upvoteID(identity, href, type));
 
     // Yield to the event loop every 100 items
     if (i % 100 === 0 && i > 0) {
@@ -97,11 +89,8 @@ export async function cache(upvotes, comments) {
 
   // Process comments with periodic yields
   for (let i = 0; i < comments.length; i++) {
-    const { href, title, identity, index } = comments[i];
-    if (
-      isReactionComment(title) &&
-      !(index && isDeleted(`kiwi:0x${index}`, identity))
-    ) {
+    const { href, title, identity } = comments[i];
+    if (isReactionComment(title)) {
       const reactionMarker = upvoteID(identity, href, "reaction");
       passesReaction(reactionMarker);
     }
@@ -358,36 +347,6 @@ function purgeStoryPages(submissionId, title) {
   }
 }
 
-// The markers that keep someone from upvoting a link or reacting to a comment
-// twice; a deleted upvote or reaction mustn't keep blocking them.
-async function freeMarkers(trie, removed) {
-  if (removed.kind !== "upvote" && removed.kind !== "story" && removed.kind !== "reaction") {
-    return;
-  }
-  let original;
-  try {
-    const hash = removed.id.replace(/^kiwi:0x/, "");
-    original = await leaf(trie, Buffer.from(hash, "hex"), JSON.parse);
-  } catch (err) {
-    log(`freeMarkers: Couldn't read "${removed.id}": ${err}`);
-    return;
-  }
-  try {
-    if (removed.kind === "reaction") {
-      reactions.delete(upvoteID(removed.identity, original.href, "reaction"));
-      return;
-    }
-    upvotes.delete(
-      upvoteID(removed.identity, original.href, original.type),
-    );
-    for (const upvoter of removed.upvoters || []) {
-      upvotes.delete(upvoteID(upvoter, original.href, original.type));
-    }
-  } catch (err) {
-    log(`freeMarkers: ${err}`);
-  }
-}
-
 let messagesAdded = 0;
 async function atomicPut(trie, message, identity, delegations) {
   const marker = upvoteID(identity, message.href, message.type);
@@ -446,14 +405,22 @@ async function atomicPut(trie, message, identity, delegations) {
       const enhancedMessage = await enhancer(message);
 
       // NOTE: A deletion (see cache.mjs) refreshes the pages that showed the
-      // message, frees its upvote or reaction marker so its author can
-      // upvote or react again, and notifies nobody.
+      // message and notifies nobody.
+      // NOTE: It doesn't free the marker of a deleted upvote or reaction, nor
+      // those of the upvotes that go with a deleted story. Whether a node
+      // takes an upvote must only depend on the messages it has, not on the
+      // order they came in. With freed markers, an upvote, its deletion and a
+      // second upvote of the link were all taken by a node that got them in
+      // that order, while a node that synced the second upvote first refused
+      // the first one as a duplicate, and its deletion for lack of a target,
+      // on every reconciliation: the two tries never matched again. So a
+      // deleted upvote or reaction can't be redone, and a link can't be
+      // submitted again by the author or the upvoters of its deleted story.
       if (isDeletion(message)) {
         const target = findMessage(message.href);
         const title = target?.storyId ? storyTitle(target.storyId) : null;
         const removed = insertMessage(enhancedMessage);
         if (removed) {
-          await freeMarkers(trie, removed);
           if (removed.storyId) purgeStoryPages(removed.storyId, title);
           if (removed.kind === "story") {
             for (const path of ["", "new", "best"]) {
@@ -471,18 +438,7 @@ async function atomicPut(trie, message, identity, delegations) {
         return { index, canonical };
       }
 
-      // NOTE: The cache leaves out an upvote or reaction that was deleted
-      // before it synced in, or that went with a story deleted later. Its
-      // marker must not stay, as a node that got it before the deletion
-      // freed it (freeMarkers); otherwise nodes would disagree on whether
-      // the voter's next upvote or reaction is a duplicate, and one that
-      // restarted (store.cache) would disagree with one that didn't.
-      if (insertMessage(enhancedMessage) === null) {
-        if (message.type === "amplify") upvotes.delete(marker);
-        if (message.type === "comment" && isReactionComment(message.title)) {
-          reactions.delete(upvoteID(identity, message.href, "reaction"));
-        }
-      }
+      insertMessage(enhancedMessage);
 
       // Only purge cache for regular comments, not for upvotes or emoji reactions
       if (message.type === "comment") {
