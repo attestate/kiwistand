@@ -390,7 +390,38 @@ function applyDeletion(targetId, identity, timestamp) {
         target.href,
         cutoff,
       );
-      db.prepare(`DELETE FROM submissions WHERE id = ?`).run(targetId);
+      // NOTE: An upvote of the link that isn't older than the deletion stays,
+      // and upvotes reference the story's row (FOREIGN KEY(href)). Deleting
+      // the row under it failed the whole transaction, so one upvote dated a
+      // few seconds ahead (or, synced, any time ahead) kept anyone's story
+      // from ever being deleted, and a rebuilt cache kept a story whose link
+      // was submitted again later. The earliest such upvote is the link's
+      // new submission instead, as it would have been had it come in after
+      // the deletion.
+      const heir = db
+        .prepare(
+          `SELECT id, title, timestamp, signer, identity FROM upvotes
+           WHERE href = ? ORDER BY timestamp ASC, id ASC LIMIT 1`,
+        )
+        .get(target.href);
+      if (heir) {
+        db.prepare(`DELETE FROM upvotes WHERE id = ?`).run(heir.id);
+        db.prepare(
+          `UPDATE submissions
+           SET id = ?, title = ?, timestamp = ?, signer = ?, identity = ?
+           WHERE id = ?`,
+        ).run(
+          heir.id,
+          heir.title,
+          heir.timestamp,
+          heir.signer,
+          heir.identity,
+          targetId,
+        );
+        target.heir = heir.id;
+      } else {
+        db.prepare(`DELETE FROM submissions WHERE id = ?`).run(targetId);
+      }
       // Upvotes of the link signed before the deletion that sync in later
       // mustn't bring the story back; a new submission after it may.
       db.prepare(
