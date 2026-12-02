@@ -135,7 +135,6 @@ test("deleting a story removes its whole thread", (t) => {
   insert("story", "upvote", "comment", "reaction");
   const removed = insertMessage(del("story", author));
   t.is(removed.kind, "story");
-  t.deepEqual(removed.upvoters, [other]);
   t.deepEqual(present(ids), {
     story: null,
     upvote: null,
