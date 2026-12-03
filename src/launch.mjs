@@ -286,8 +286,7 @@ await Promise.allSettled([
 // and on the next start cache.initialize() returned early (its tables
 // existed), so the remaining deletions were never applied on that node.
 cache.initializeReactions();
-// NOTE: Deletions go last so a rebuilt cache has their targets to remove.
-cache.initialize([...upvotes, ...comments, ...deletions]);
+cache.initialize(cache.rebuildOrder(upvotes, comments, deletions));
 cache.initializeNotifications();
 cache.addCompoundIndexes();
 
