@@ -129,6 +129,21 @@ export function initializeShares() {
   return false;
 }
 
+// The order in which a cache is rebuilt from the trie's messages.
+// NOTE: Deletions go after the stories and upvotes, so that they find the
+// story or upvote they remove, and before the comments. A link that is
+// submitted again after its story's deletion is at first inserted as an upvote
+// of the old story, and only the deletion makes it the link's story. Comments
+// reference their story's row (FOREIGN KEY(submission_id)): inserted before
+// the deletions, every comment on the new story was refused and stayed
+// missing on the rebuilt node, so anyone could keep a link's later threads off
+// such nodes by posting the link first and deleting it.
+// A comment or reaction whose deletion is applied before it is skipped on
+// insertion (isDeleted), as when the deletion synchronizes in first.
+export function rebuildOrder(upvotes, comments, deletions) {
+  return [...upvotes, ...deletions, ...comments];
+}
+
 export function initialize(messages) {
   let isSetup = true;
   const tables = ["fingerprints", "submissions", "upvotes", "comments"];
