@@ -937,6 +937,13 @@ function credit(where, params, identityOf) {
       .all(...params);
     const update = db.prepare(`UPDATE ${table} SET identity = ? WHERE id = ?`);
     for (const { id, signer, identity } of rows) {
+      // NOTE: A mini app upvote (storeMiniAppUpvote) isn't a protocol
+      // message: its signer is "miniapp:<fid>", it's credited to the wallet
+      // the node verified, and no delegation or commit changes that.
+      // Resolving its signer threw, which ended the whole pass: anyone could
+      // post one such upvote, dated as they liked, and the messages a commit
+      // had just decided were late kept counting for the identity.
+      if (!utils.isAddress(signer)) continue;
       const next = identityOf(signer, id.replace("kiwi:0x", ""));
       if (next !== identity) update.run(next, id);
     }
