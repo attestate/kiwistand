@@ -92,7 +92,7 @@ export function equivocators(joins) {
 
 // Replays the joins (sorted by timestamp, id) into a group, one per identity. Returns the group
 // after the last join and one state per join that changed the root.
-export function replay(joins) {
+export function replay(joins, excluded = equivocators(joins)) {
   const group = new Group();
   const positions = new Map();
   const states = [];
@@ -103,7 +103,6 @@ export function replay(joins) {
   // new commitment, and the fresh nullifier another vote on the same story.
   // Dropping the identity doesn't depend on the order or the timestamps of
   // its joins, so nodes agree, and a swap never pays off.
-  const excluded = equivocators(joins);
   for (const join of joins) {
     const commitment = BigInt(join.commitment);
     if (excluded.has(join.identity)) continue;
@@ -152,7 +151,14 @@ export function settledGroup(now = Math.floor(Date.now() / 1000)) {
   const { joins } = current();
   const cutoff = now - ANON_ROOT_SETTLE_SECS;
   const settled = joins.filter((join) => join.timestamp <= cutoff);
-  const { group } = replay(settled);
+  // NOTE: Who is dropped is decided from all joins, as in validRoots, not
+  // from the settled ones. A second join that hasn't settled yet (and a
+  // synced one may be dated years ahead, so it never does) already removes
+  // its identity from every root an upvote may be proven against. Served with
+  // that identity still in it, this group had a root no node accepted, and
+  // one member with two joins kept everybody's anonymous upvotes from going
+  // through.
+  const { group } = replay(settled, equivocators(joins));
   const pending = joins.length - settled.length;
   return { group, pending };
 }
