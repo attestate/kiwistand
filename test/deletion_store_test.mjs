@@ -129,7 +129,6 @@ test.serial(
         voter.address,
         author.address,
       );
-      db.prepare(`DELETE FROM deleted_stories WHERE href = ?`).run(link);
       db.close();
       const synching = true;
       for (let round = 0; round < 3; round++) {

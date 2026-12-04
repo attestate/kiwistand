@@ -288,7 +288,7 @@ export function isDeletion(message) {
 }
 
 let deletionsReady = false;
-let deletedStmt, deletedStoryStmt;
+let deletedStmt;
 function ensureDeletions() {
   if (deletionsReady) return;
   db.exec(`
@@ -298,16 +298,9 @@ function ensureDeletions() {
       timestamp INTEGER NOT NULL,
       PRIMARY KEY (target_id, identity)
     );
-    CREATE TABLE IF NOT EXISTS deleted_stories (
-      href TEXT PRIMARY KEY NOT NULL,
-      timestamp INTEGER NOT NULL
-    );
   `);
   deletedStmt = db.prepare(
     `SELECT 1 FROM deletions WHERE target_id = ? AND lower(identity) = lower(?)`,
-  );
-  deletedStoryStmt = db.prepare(
-    `SELECT timestamp FROM deleted_stories WHERE href = ?`,
   );
   deletionsReady = true;
 }
@@ -369,16 +362,6 @@ function applyDeletion(targetId, identity, timestamp) {
     return null;
   }
 
-  // NOTE: Only upvotes of the link that predate the deletion go with the
-  // story. A cache rebuilt from the trie inserts a later re-submission of the
-  // link as an upvote of the not yet deleted story and applies deletions last;
-  // without the bound it would silently erase other people's later posts.
-  // NOTE: The bound is the deletion's own timestamp, so every node, and every
-  // cache rebuild, applies the same one. store.add() refuses deletions dated
-  // in the future, synced or not; clamping to this node's clock would make
-  // the bound depend on when the node happened to apply the deletion.
-  const cutoff = timestamp;
-
   // NOTE: Rows go children first: reactions reference comments, comments and
   // upvotes reference the story.
   db.transaction(() => {
@@ -396,18 +379,20 @@ function applyDeletion(targetId, identity, timestamp) {
            (SELECT id FROM comments WHERE submission_id = ?)`,
       ).run(targetId);
       db.prepare(`DELETE FROM comments WHERE submission_id = ?`).run(targetId);
-      db.prepare(`DELETE FROM upvotes WHERE href = ? AND timestamp < ?`).run(
-        target.href,
-        cutoff,
-      );
-      // NOTE: An upvote of the link that isn't older than the deletion stays,
-      // and upvotes reference the story's row (FOREIGN KEY(href)). Deleting
-      // the row under it failed the whole transaction, so one upvote dated a
-      // few seconds ahead (or, synced, any time ahead) kept anyone's story
-      // from ever being deleted, and a rebuilt cache kept a story whose link
-      // was submitted again later. The earliest such upvote is the link's
-      // new submission instead, as it would have been had it come in after
-      // the deletion.
+      // NOTE: The upvotes of the link stay, and the earliest one is the
+      // link's submission from here on: a deletion only ever removes what its
+      // signer posted (and, for a story, the thread under it). Which amplify
+      // of a link is its story depends on the order a node got them in, not
+      // on anything signed: a live node keeps the one that arrived first, a
+      // cache rebuilt from the trie the one with the earliest timestamp, and
+      // a signer picks the timestamp. When a story's deletion also took the
+      // link's other upvotes, anyone could amplify someone else's story with
+      // a timestamp before it and delete that upvote: on every node that
+      // built its cache afterwards the upvote was the story, and its deletion
+      // erased the real submission, all its votes and its thread, and kept
+      // older votes from ever coming back.
+      // NOTE: Upvotes reference the story's row (FOREIGN KEY(href)), so the
+      // row is handed to the heir and not deleted from under it.
       const heir = db
         .prepare(
           `SELECT id, title, timestamp, signer, identity FROM upvotes
@@ -432,20 +417,9 @@ function applyDeletion(targetId, identity, timestamp) {
       } else {
         db.prepare(`DELETE FROM submissions WHERE id = ?`).run(targetId);
       }
-      // Upvotes of the link signed before the deletion that sync in later
-      // mustn't bring the story back; a new submission after it may.
-      db.prepare(
-        `INSERT OR REPLACE INTO deleted_stories (href, timestamp) VALUES (?, ?)`,
-      ).run(target.href, timestamp);
     }
   })();
   return target;
-}
-
-function isStoryDeletedAfter(href, timestamp) {
-  ensureDeletions();
-  const row = deletedStoryStmt.get(href);
-  return !!row && timestamp < row.timestamp;
 }
 
 export function getCommentAuthorById(commentId) {
@@ -1514,7 +1488,6 @@ export function insertMessage(message) {
       ? href
       : normalizeUrl(href, { stripWWW: false });
     if (isDeleted(`kiwi:0x${index}`, identity)) return null;
-    if (isStoryDeletedAfter(normalizedHref, timestamp)) return null;
     const submissionExists =
       db
         .prepare(`SELECT COUNT(*) AS count FROM submissions WHERE href = ?`)

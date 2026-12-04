@@ -406,8 +406,8 @@ async function atomicPut(trie, message, identity, delegations) {
 
       // NOTE: A deletion (see cache.mjs) refreshes the pages that showed the
       // message and notifies nobody.
-      // NOTE: It doesn't free the marker of a deleted upvote or reaction, nor
-      // those of the upvotes that go with a deleted story. Whether a node
+      // NOTE: It doesn't free the marker of a deleted upvote, story or
+      // reaction. Whether a node
       // takes an upvote must only depend on the messages it has, not on the
       // order they came in. With freed markers, an upvote, its deletion and a
       // second upvote of the link were all taken by a node that got them in
@@ -415,7 +415,7 @@ async function atomicPut(trie, message, identity, delegations) {
       // the first one as a duplicate, and its deletion for lack of a target,
       // on every reconciliation: the two tries never matched again. So a
       // deleted upvote or reaction can't be redone, and a link can't be
-      // submitted again by the author or the upvoters of its deleted story.
+      // submitted again by the author of its deleted story.
       if (isDeletion(message)) {
         const target = findMessage(message.href);
         const title = target?.storyId ? storyTitle(target.storyId) : null;
@@ -611,10 +611,8 @@ async function _add({
   const toleranceSecs = parseInt(env.MAX_TIMESTAMP_DELTA_SECS, 10);
   const maxTimestampSecs = nowSecs + toleranceSecs;
   // NOTE: A deletion is checked even while synching. Synced messages may
-  // carry any timestamp, but a story deletion records its timestamp as the
-  // point before which the link's upvotes are gone (cache.mjs,
-  // deleted_stories): one dated far in the future would let its author drop
-  // every later submission and upvote of the link, on every node, for good.
+  // carry any timestamp, but nothing may hang on a deletion's timestamp that
+  // its signer can push into the future.
   if (
     (!synching || isDeletion(message)) &&
     message.timestamp >= maxTimestampSecs
