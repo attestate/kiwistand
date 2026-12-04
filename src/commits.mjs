@@ -399,7 +399,17 @@ async function update(trie, rpc, recheck) {
       before === undefined
         ? state.commits.find(({ sequencer }) => sequencer).time
         : before - WINDOW;
-    await registry.recredit(from, after - WINDOW);
+    // NOTE: The commits are saved by now, so none of the three steps runs
+    // again for this commit. One that fails mustn't keep the others from
+    // running.
+    const step = async (name, fn) => {
+      try {
+        await fn();
+      } catch (err) {
+        log(`commits: ${name} failed: ${err.stack || err}`);
+      }
+    };
+    await step("recredit", () => registry.recredit(from, after - WINDOW));
 
     // NOTE: A message dated up to the genesis that a newer sequencer commit
     // lists wasn't in the genesis set, so it's late (`late`), however old
@@ -412,8 +422,8 @@ async function update(trie, rpc, recheck) {
       .map((id) => messages.get(id))
       .filter((message) => message && message.timestamp <= first.time)
       .map(({ index }) => index);
-    await registry.recreditIndices(indices);
-    await registry.recreditDelegations();
+    await step("recreditIndices", () => registry.recreditIndices(indices));
+    await step("recreditDelegations", () => registry.recreditDelegations());
   }
   return commits;
 }
