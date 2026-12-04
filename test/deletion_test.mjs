@@ -130,9 +130,24 @@ test("the author can delete their upvote", (t) => {
   t.is(present(ids).story, "story");
 });
 
-test("deleting a story removes its whole thread", (t) => {
-  const { ids, del, insert } = thread("4");
+test("deleting a story removes its thread; someone else's upvote takes over the link", (t) => {
+  const { ids, del, insert, link } = thread("4");
   insert("story", "upvote", "comment", "reaction");
+  const removed = insertMessage(del("story", author));
+  t.is(removed.kind, "story");
+  t.deepEqual(present(ids), {
+    story: null,
+    upvote: "story",
+    comment: null,
+    reaction: null,
+  });
+  t.is(findMessage(ids.upvote).href, link);
+  t.is(findMessage(ids.upvote).identity, other);
+});
+
+test("deleting a story nobody else upvoted removes the link", (t) => {
+  const { ids, del, insert } = thread("4b");
+  insert("story", "comment", "reaction");
   const removed = insertMessage(del("story", author));
   t.is(removed.kind, "story");
   t.deepEqual(present(ids), {
@@ -168,28 +183,25 @@ test("messages that sync in after their deletion stay deleted", (t) => {
   t.is(present(ids).upvote, null);
 });
 
-test("older upvotes don't bring a deleted story back, a new submission may", (t) => {
-  const { messages, ids, del, insert, link } = thread("7");
+// A node that gets the upvote after the deletion ends up like one that got it
+// before: the upvote is the link's story, whatever its timestamp.
+test("an upvote that comes in after the story's deletion is the link's story", (t) => {
+  const { ids, del, insert, link } = thread("7");
   insert("story");
   insertMessage(del("story", author));
   insert("upvote");
   t.is(present(ids).story, null);
-  t.is(present(ids).upvote, null);
+  t.is(present(ids).upvote, "story");
+  t.is(findMessage(ids.upvote).href, link);
 
-  const resubmission = {
-    ...messages.upvote,
-    index: hex(`f7`),
-    timestamp: 1020,
-  };
-  insertMessage(resubmission);
-  const found = findMessage(`kiwi:0x${resubmission.index}`);
-  t.is(found.kind, "story");
-  t.is(found.href, link);
+  // The deleted story itself doesn't come back.
+  insert("story");
+  t.is(present(ids).story, null);
 });
 
 // In production upvotes reference the story's row, so deleting that row from
 // under a surviving upvote failed and the story stayed.
-test("an upvote that isn't older than the deletion takes over the link", (t) => {
+test("the earliest remaining upvote takes over the link, the others stay its upvotes", (t) => {
   const { messages, ids, del, insert, link } = thread("8");
   const later = { ...messages.upvote, index: hex("f8"), timestamp: 1020 };
   const latest = {
@@ -206,17 +218,18 @@ test("an upvote that isn't older than the deletion takes over the link", (t) => 
   t.is(removed.kind, "story");
   t.deepEqual(present(ids), {
     story: null,
-    upvote: null,
+    upvote: "story",
     comment: null,
     reaction: null,
   });
 
-  const found = findMessage(`kiwi:0x${later.index}`);
-  t.is(found.kind, "story");
+  const found = findMessage(ids.upvote);
   t.is(found.href, link);
   t.is(found.identity, other);
-  t.is(findMessage(`kiwi:0x${latest.index}`).kind, "upvote");
-  t.is(findMessage(`kiwi:0x${latest.index}`).storyId, `kiwi:0x${later.index}`);
+  for (const message of [later, latest]) {
+    t.is(findMessage(`kiwi:0x${message.index}`).kind, "upvote");
+    t.is(findMessage(`kiwi:0x${message.index}`).storyId, ids.upvote);
+  }
 });
 
 test("only messages of type delete are deletions", (t) => {
