@@ -353,7 +353,7 @@ if (cluster.isPrimary) {
       const memberships = result.filter(({ type }) =>
         ["join", "leave"].includes(type),
       );
-      cache.insertDelegations(
+      await registry.loadDelegations(
         result.filter(({ type }) => type === "delegation"),
       );
       await cache.insertCommunities(versions);

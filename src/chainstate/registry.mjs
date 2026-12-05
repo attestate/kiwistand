@@ -90,6 +90,18 @@ export async function reattribute(signers) {
   }
 }
 
+// Puts the trie's delegation messages into the cache at start and credits
+// the messages of their signers again.
+// NOTE: A cache that is built from the trie (src/launch.mjs) gets its rows
+// before the delegations table has the trie's delegation messages, so the
+// rows were credited without them: a key revoked by message still counted
+// for its identity, and a key delegated by message counted for itself.
+export async function loadDelegations(messages) {
+  cache.insertDelegations(messages);
+  const signers = cache.listDelegations().map(({ signer }) => signer);
+  await reattribute([...new Set(signers)]);
+}
+
 // Credits the messages dated from `from` to before `to` again, after commits
 // decided whether they were witnessed in time (src/commits.mjs).
 export async function recredit(from, to) {
