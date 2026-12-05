@@ -393,10 +393,16 @@ function applyDeletion(targetId, identity, timestamp) {
       // older votes from ever coming back.
       // NOTE: Upvotes reference the story's row (FOREIGN KEY(href)), so the
       // row is handed to the heir and not deleted from under it.
+      // NOTE: Only a message of the trie can take the story over. A mini app
+      // upvote (storeMiniAppUpvote) is a row of this node's cache alone, and
+      // its title and timestamp come from the request: as the story it would
+      // carry a text and a date its sender chose, on this node only, and no
+      // comment or deletion could name it.
       const heir = db
         .prepare(
           `SELECT id, title, timestamp, signer, identity FROM upvotes
-           WHERE href = ? ORDER BY timestamp ASC, id ASC LIMIT 1`,
+           WHERE href = ? AND signer NOT LIKE 'miniapp:%'
+           ORDER BY timestamp ASC, id ASC LIMIT 1`,
         )
         .get(target.href);
       if (heir) {
@@ -415,6 +421,11 @@ function applyDeletion(targetId, identity, timestamp) {
         );
         target.heir = heir.id;
       } else {
+        // The link has no other message in the trie: its mini app upvotes
+        // go with the story's row, which they reference.
+        db.prepare(
+          `DELETE FROM upvotes WHERE href = ? AND signer LIKE 'miniapp:%'`,
+        ).run(target.href);
         db.prepare(`DELETE FROM submissions WHERE id = ?`).run(targetId);
       }
     }
