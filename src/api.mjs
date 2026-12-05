@@ -23,7 +23,7 @@ import * as best from "./views/best.mjs";
 // Dynamic import for generatePreview - only loaded when not in reconcile mode
 let generatePreview = null;
 let summarizeNewStory = null;
-import { getSubmission, isReactionComment } from "./cache.mjs";
+import { getSubmission, isReactionComment, linkOf } from "./cache.mjs";
 import {
   triggerUpvoteNotification,
   triggerAnonUpvoteNotification,
@@ -415,6 +415,25 @@ export function anonGroup() {
   };
 }
 
+// The link of a story, as nodes key it. An anonymous upvote's scope is its
+// hash (see scopeOf in src/anon.mjs).
+export function anonStory() {
+  return async (request, reply) => {
+    const { index } = request.query;
+    if (typeof index !== "string" || !/^0x[0-9a-fA-F]{72}$/.test(index)) {
+      return sendError(reply, 400, "Bad Request", "Invalid index");
+    }
+    const link = linkOf(`kiwi:${index.toLowerCase()}`);
+    if (!link) {
+      return sendError(reply, 404, "Not Found", "Unknown story");
+    }
+    reply.header("Cache-Control", "no-store");
+    return sendStatus(reply, 200, "OK", "Returning the story's link", {
+      link,
+    });
+  };
+}
+
 export function anonStatus() {
   return async (request, reply) => {
     const { address } = request.query;
@@ -483,6 +502,7 @@ export async function launch(trie, libp2p) {
   api.get("/delegations", listDelegations(registry.delegations));
   api.get("/anon/group", anonGroup());
   api.get("/anon/status", anonStatus());
+  api.get("/anon/story", anonStory());
   api.get(
     `/anon/artifacts/${anon.ARTIFACTS_VERSION}/:name`,
     anonArtifact(),

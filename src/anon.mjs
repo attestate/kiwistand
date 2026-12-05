@@ -10,7 +10,7 @@
 //    loses its leaf.
 // 3. A member upvotes a story with an "anon-upvote" message: no signature, no
 //    address, just a Semaphore proof that some member of the group upvoted
-//    this story. Its scope is the hash of the story id, so the proof's
+//    this story. Its scope is the hash of the story's link, so the proof's
 //    nullifier lets nodes reject a second upvote of the same story by the same
 //    member without learning who it is.
 //
@@ -39,18 +39,19 @@ import {
   hasNullifier,
   getAnonMember,
   getAnonCommitments,
-  isSubmission,
+  hasStory,
 } from "./cache.mjs";
 
 export function isAnonType(type) {
   return ANON_TYPES.includes(type);
 }
 
-// An anonymous upvote must name the story by its submission's index (not by
-// one of its upvotes), so that each story has exactly one scope.
-export function checkStory(href) {
-  if (!isSubmission(href)) {
-    throw new Error(`anon-upvote: "${href}" isn't a story's submission`);
+// An anonymous upvote names its story by any amplify message of the story's
+// link. Which of a link's amplify messages a node holds as "the submission"
+// depends on the order they reached it, so nothing here may hang on that.
+export function checkStory(link) {
+  if (!hasStory(link)) {
+    throw new Error(`anon-upvote: no story with the link "${link}"`);
   }
 }
 
@@ -64,9 +65,10 @@ function keccakBigInt(text) {
 }
 
 // The Semaphore scope ("external nullifier") of an upvote: the hash of the
-// story id (kiwi:0x<index>). One vote per member per story.
-export function scopeOf(href) {
-  return keccakBigInt(href).toString();
+// story's normalized link. One vote per member per story, whichever of the
+// link's amplify messages the upvote names.
+export function scopeOf(link) {
+  return keccakBigInt(link).toString();
 }
 
 // The Semaphore message of an upvote. It binds the story and the timestamp,
@@ -224,10 +226,10 @@ export function checkJoin(message, identity, synching = false) {
 
 // Checks an anonymous upvote's proof. The caller (store.add) has already
 // checked the schema, the timestamp and that the story exists and is older.
-export async function checkUpvote(message) {
+export async function checkUpvote(message, link) {
   const { href, timestamp, depth, merkleRoot, nullifier, proof } = message;
 
-  if (hasNullifier(href, nullifier)) {
+  if (hasNullifier(link, nullifier)) {
     throw new Error(
       `anon-upvote: nullifier was already used for "${href}" (duplicate)`,
     );
@@ -247,7 +249,7 @@ export async function checkUpvote(message) {
       merkleTreeRoot: merkleRoot,
       nullifier,
       message: messageOf(href, timestamp),
-      scope: scopeOf(href),
+      scope: scopeOf(link),
       points: proof,
     });
   } catch (err) {

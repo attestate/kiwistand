@@ -27,7 +27,7 @@ import { elog } from "./utils.mjs";
 import * as messages from "./topics/messages.mjs";
 import { newWalk } from "./WalkController.mjs";
 import { purgeCache, invalidateActivityCaches } from "./cloudflarePurge.mjs";
-import { insertMessage, isReactionComment } from "./cache.mjs";
+import { insertMessage, isReactionComment, normalizeLink } from "./cache.mjs";
 import { triggerNotification } from "./subscriptions.mjs";
 import * as anon from "./anon.mjs";
 
@@ -559,6 +559,7 @@ async function _add({
     throw new Error(err);
   }
 
+  let anonLink;
   if (message.type === "comment" || message.type === "anon-upvote") {
     let [_, hash] = message.href.split(":");
     if (!hash) {
@@ -584,14 +585,17 @@ async function _add({
     if (message.type === "anon-upvote" && root.type !== "amplify") {
       throw new Error("add: an anonymous upvote must point at a story");
     }
+    if (message.type === "anon-upvote") {
+      anonLink = normalizeLink(root.href);
+    }
   }
 
   if (message.type === "anon-join") {
     anon.checkJoin(message, identity, synching);
   }
   if (message.type === "anon-upvote") {
-    anon.checkStory(message.href);
-    await anon.checkUpvote(message);
+    anon.checkStory(anonLink);
+    await anon.checkUpvote(message, anonLink);
   }
 
   const { index, canonical } = await atomicPut(
