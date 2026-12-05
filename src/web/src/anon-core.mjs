@@ -9,8 +9,8 @@ function keccakBigInt(text) {
 }
 
 // Same as scopeOf and messageOf in src/anon.mjs.
-export function scopeOf(href) {
-  return keccakBigInt(href).toString();
+export function scopeOf(link) {
+  return keccakBigInt(link).toString();
 }
 export function messageOf(href, timestamp) {
   return keccakBigInt(`${href}|${timestamp}`).toString();

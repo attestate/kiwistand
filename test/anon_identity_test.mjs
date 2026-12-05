@@ -67,8 +67,9 @@ test("a secret always gives the same identity commitment", (t) => {
 
 test("browser and node agree on scope and message", (t) => {
   const href = `kiwi:0x${"ab".repeat(36)}`;
-  t.is(webScopeOf(href), scopeOf(href));
+  const link = "https://example.com/a-story";
+  t.is(webScopeOf(link), scopeOf(link));
   t.is(webMessageOf(href, 1700000000), messageOf(href, 1700000000));
   t.not(messageOf(href, 1700000000), messageOf(href, 1700000001));
-  t.not(scopeOf(href), scopeOf(`kiwi:0x${"cd".repeat(36)}`));
+  t.not(scopeOf(link), scopeOf("https://example.com/another-story"));
 });

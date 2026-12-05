@@ -81,6 +81,16 @@ export async function fetchGroup() {
   return getJSON(`/api/v1/anon/group`);
 }
 
+// The story's link as nodes key it; the upvote's scope is its hash.
+export async function fetchLink(storyIndex) {
+  const index = `0x${storyIndex.replace(/^0x/, "").toLowerCase()}`;
+  const { link } = await getJSON(`/api/v1/anon/story?index=${index}`);
+  if (typeof link !== "string" || link.length === 0) {
+    throw new Error("The server didn't return the story's link");
+  }
+  return link;
+}
+
 // Registers the identity's commitment, signed with the account's key.
 export async function join({ account, secret }) {
   const identity = identityFromSecret(secret);
@@ -157,6 +167,7 @@ export async function upvote({ secret, storyIndex, onProgress = () => {} }) {
   const identity = identityFromSecret(secret);
 
   onProgress({ step: "group" });
+  const link = await fetchLink(storyIndex);
   const data = await fetchGroup();
   const group = new Group(data.members);
   if (data.size === 0 || group.root.toString() !== data.root) {
@@ -182,7 +193,7 @@ export async function upvote({ secret, storyIndex, onProgress = () => {} }) {
     identity,
     group,
     messageOf(href, timestamp),
-    scopeOf(href),
+    scopeOf(link),
     depth,
     artifacts,
   );

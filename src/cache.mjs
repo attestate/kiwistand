@@ -348,15 +348,39 @@ export function isSubmission(storyId) {
   return !!db.prepare(`SELECT 1 FROM submissions WHERE id = ?`).get(storyId);
 }
 
-// NOTE: The scope of an anonymous upvote is the hash of its story id, so
-// (story_id, nullifier) is one member's vote on one story.
-export function hasNullifier(storyId, nullifier) {
+// The link a story is keyed by in the cache (see insertMessage).
+export function normalizeLink(href) {
+  return href.startsWith("data:") || href.startsWith("kiwi:")
+    ? href
+    : normalizeUrl(href, { stripWWW: false });
+}
+
+export function hasStory(link) {
+  return !!db.prepare(`SELECT 1 FROM submissions WHERE href = ?`).get(link);
+}
+
+// The link of the amplify message kiwi:0x<index>, whether this node holds it
+// as the link's submission or as one of its upvotes.
+export function linkOf(messageId) {
+  const row =
+    db.prepare(`SELECT href FROM submissions WHERE id = ?`).get(messageId) ||
+    db
+      .prepare(`SELECT href FROM upvotes WHERE id = ? AND signer != ?`)
+      .get(messageId, ANON_IDENTITY);
+  return row ? row.href : null;
+}
+
+// NOTE: The scope of an anonymous upvote is the hash of its story's link, so
+// (link, nullifier) is one member's vote on one story. The column is called
+// story_id because it held the submission's id before; which message is a
+// link's submission differs between nodes, the link doesn't.
+export function hasNullifier(link, nullifier) {
   ensureAnonTables();
   return !!db
     .prepare(
       `SELECT 1 FROM anon_nullifiers WHERE story_id = ? AND nullifier = ?`,
     )
-    .get(storyId, nullifier);
+    .get(link, nullifier);
 }
 
 export function isReactionComment(title) {
@@ -1286,22 +1310,21 @@ export function insertMessage(message) {
     ).run(`kiwi:0x${index}`, identity, message.commitment, timestamp);
   } else if (type === "anon-upvote") {
     ensureAnonTables();
-    // NOTE: href points at the story's submission; the upvotes table keys
-    // upvotes by the story's (normalized) link.
-    const story = db
-      .prepare(`SELECT href FROM submissions WHERE id = ?`)
-      .get(href);
-    if (!story) {
+    // NOTE: href points at an amplify message of the story's link, which
+    // this node may hold as the submission or as an upvote. The nullifier and
+    // the upvote are keyed by the link.
+    const link = linkOf(href);
+    if (!link) {
       throw new Error(`Anonymous upvote of unknown story "${href}"`);
     }
     const id = `kiwi:0x${index}`;
     db.transaction(() => {
       db.prepare(
         `INSERT INTO anon_nullifiers (story_id, nullifier, id, timestamp) VALUES (?, ?, ?, ?)`,
-      ).run(href, message.nullifier, id, timestamp);
+      ).run(link, message.nullifier, id, timestamp);
       db.prepare(
         `INSERT INTO upvotes (id, href, timestamp, title, signer, identity) VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(id, story.href, timestamp, "", ANON_IDENTITY, ANON_IDENTITY);
+      ).run(id, link, timestamp, "", ANON_IDENTITY, ANON_IDENTITY);
     })();
   } else {
     throw new Error("Unsupported message type");

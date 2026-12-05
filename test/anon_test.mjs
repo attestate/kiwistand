@@ -28,6 +28,7 @@ import {
   calculateKarmaFromDB,
   countAnonJoins,
   initializeLtCache,
+  linkOf,
 } from "../src/cache.mjs";
 import { secretFromKey } from "../src/web/src/semaphore-secret.mjs";
 import { identityFromSecret } from "../src/web/src/anon-core.mjs";
@@ -170,7 +171,7 @@ test.serial("anonymous upvotes end to end through store.add", async (t) => {
       identity,
       group,
       anon.messageOf(href, timestamp),
-      anon.scopeOf(href),
+      anon.scopeOf(linkOf(href)),
       depth,
       artifacts,
     );
