@@ -65,8 +65,9 @@ export const EIP712_ANON_JOIN = {
 
 // Anonymous upvotes (Semaphore v4). See src/anon.mjs.
 //
-// An identity needs at least this much karma (counted from messages with a
-// timestamp at or before the "anon-join" message) to join the group.
+// An identity needs to have submitted or upvoted at least this many links
+// (counted from its own messages with a timestamp at or before the
+// "anon-join" message) to join the group. See karmaAt in src/anon.mjs.
 export const ANON_MIN_KARMA = 10;
 // A proof must use the root of one of the last ANON_ROOT_HISTORY group states
 // (a state is the group after one join) ...

@@ -35,7 +35,7 @@ import {
 import {
   getAnonJoins,
   countAnonJoins,
-  calculateKarmaFromDB,
+  amplifiedLinks,
   hasNullifier,
   getAnonMember,
   getAnonCommitments,
@@ -165,15 +165,27 @@ export function settledGroup(now = Math.floor(Date.now() / 1000)) {
   return { group, pending };
 }
 
+// What an identity's eligibility is measured by: the links it submitted or
+// upvoted itself, with messages dated at or before `timestamp`.
+// NOTE: This was the identity's karma (calculateKarmaFromDB), which counts
+// the links a node holds the identity as the submitter of. Which amplify of
+// a link is the submission differs between nodes (the first one to arrive on
+// a live node, the earliest-dated one after a cache rebuild), and anyone can
+// sign an amplify with an old timestamp. So someone could move all of an
+// identity's karma to another key on the nodes that rebuild or sync later:
+// they refused the identity's join forever, the others had taken it, and
+// from then on the two computed different group roots and refused each
+// other's anonymous upvotes.
 export function karmaAt(identity, timestamp) {
-  return calculateKarmaFromDB(identity, new Date(timestamp * 1000));
+  return amplifiedLinks(identity, timestamp);
 }
 
-// Eligibility gate against throwaway accounts: the identity needs
-// ANON_MIN_KARMA, counted only from messages at or before the join's
-// timestamp. Nodes that synced different amounts of history may disagree for
-// a while, but karma only grows as older messages arrive, so a node that
-// rejected a join accepts it on a later sync round.
+// Eligibility gate against throwaway accounts: the identity needs to have
+// submitted or upvoted ANON_MIN_KARMA links, counted only from its own
+// messages at or before the join's timestamp. Nodes that synced different
+// amounts of history may disagree for a while, but the count only grows as
+// older messages arrive, so a node that rejected a join accepts it on a later
+// sync round.
 export function checkJoin(message, identity, synching = false) {
   if (!identity) throw new Error("anon-join: missing identity");
   const commitment = BigInt(message.commitment);
@@ -219,7 +231,7 @@ export function checkJoin(message, identity, synching = false) {
   const karma = karmaAt(identity, message.timestamp);
   if (karma < ANON_MIN_KARMA) {
     throw new Error(
-      `anon-join: identity "${identity}" has ${karma} karma, needs ${ANON_MIN_KARMA} to join`,
+      `anon-join: identity "${identity}" has submitted or upvoted ${karma} links, needs ${ANON_MIN_KARMA} to join`,
     );
   }
 }

@@ -210,10 +210,10 @@ test.serial("anonymous upvotes end to end through store.add", async (t) => {
 
   // Eligibility: too little karma, or karma that came after the join.
   await t.throwsAsync(() => joinGroup(newcomer, identityOf(newcomer).commitment, base + 100), {
-    message: /has 9 karma, needs 10 to join/,
+    message: /has submitted or upvoted 9 links, needs 10 to join/,
   });
   await t.throwsAsync(() => joinGroup(members[0], identityOf(members[0]).commitment, base + 5), {
-    message: /has 0 karma/,
+    message: /has submitted or upvoted 0 links/,
   });
   t.is(countAnonJoins(), 0);
 
