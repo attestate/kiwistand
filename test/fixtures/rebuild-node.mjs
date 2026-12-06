@@ -37,8 +37,17 @@ const trie = await store.create();
 if (env.PHASE === "live") {
   cache.initialize([]);
   cache.initializeReactions();
+  // NOTE: With FRAME, every message is added with the delegations as they
+  // were before the first one, as src/sync.mjs does for a frame of leaves.
+  const before = await registry.delegations();
   const add = async (message) =>
-    await store.add(trie, message, undefined, await registry.delegations(), true);
+    await store.add(
+      trie,
+      message,
+      undefined,
+      env.FRAME ? before : await registry.delegations(),
+      true,
+    );
   const message = async (by, type, title, link, timestamp) =>
     await id.sign(by, id.create(title, link, type, timestamp), EIP712_MESSAGE);
   const delegation = async (identity, signer, authorize, timestamp) =>
