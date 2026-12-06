@@ -362,6 +362,10 @@ export function hasStory(link) {
 // The link of the amplify message kiwi:0x<index>, whether this node holds it
 // as the link's submission or as one of its upvotes.
 export function linkOf(messageId) {
+  // NOTE: The schema allows upper case in an anonymous upvote's href and the
+  // trie finds the story either way, but ids are stored in lower case. An
+  // href in upper case went into the trie without its nullifier and upvote.
+  messageId = messageId.toLowerCase();
   const row =
     db.prepare(`SELECT href FROM submissions WHERE id = ?`).get(messageId) ||
     db
@@ -554,6 +558,25 @@ export function countEngagements(hrefs) {
     });
   }
   return result;
+}
+
+// How many links `identity` submitted or upvoted with messages dated at or
+// before `until` (unix seconds).
+// NOTE: This doesn't ask which amplify message of a link is its submission:
+// a node holds the first one it got as the submission, a node that builds
+// its cache from the trie holds the earliest-dated one, and anyone can sign
+// an amplify with an old timestamp. An identity's own messages are the same
+// on every node that has them, and the number only grows as messages arrive.
+export function amplifiedLinks(identity, until) {
+  return db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM (
+         SELECT href FROM submissions WHERE identity = ? AND timestamp <= ?
+         UNION
+         SELECT href FROM upvotes WHERE identity = ? AND timestamp <= ?
+       )`,
+    )
+    .get(identity, until, identity, until).n;
 }
 
 // Calculate karma directly from SQLite database

@@ -294,9 +294,9 @@ export default function AnonUpvote(props) {
   } else if (state === "ineligible") {
     body = (
       <p style={textStyle}>
-        Anonymous upvotes are open to accounts with at least{" "}
-        {status.minKarma} karma, so they can't come from throwaway accounts.
-        You have {status.karma}.
+        Anonymous upvotes are open to accounts that have submitted or upvoted
+        at least {status.minKarma} links, so they can't come from throwaway
+        accounts. You have {status.karma}.
       </p>
     );
     actions = (
