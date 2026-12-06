@@ -59,10 +59,16 @@ writeFileSync(
     Object.fromEntries(names.map((name) => [name, wallets[name].privateKey])),
   ),
 );
-for (const name of ["data", "cache-live", "cache-rebuilt"])
+for (const name of [
+  "data",
+  "cache-live",
+  "cache-rebuilt",
+  "data-frame",
+  "cache-frame",
+])
   mkdirSync(join(dir, name));
 
-const run = (PHASE, cache) => {
+const run = (PHASE, cache, data = "data", more = {}) => {
   const out = execFileSync(process.execPath, [fixture], {
     cwd: dir,
     encoding: "utf8",
@@ -72,10 +78,11 @@ const run = (PHASE, cache) => {
       PHASE,
       KEYS: keys,
       T: String(Math.floor(Date.now() / 1000) - 1000),
-      DATA_DIR: join(dir, "data"),
+      DATA_DIR: join(dir, data),
       CACHE_DIR: join(dir, cache),
       ETHEREUM_RPC_URL: "",
       INBOX_ADDRESS: "",
+      ...more,
     },
   });
   return JSON.parse(out.split("RESULT ")[1]);
@@ -83,6 +90,9 @@ const run = (PHASE, cache) => {
 
 const live = run("live", "cache-live");
 const rebuilt = run("rebuild", "cache-rebuilt");
+// A node that takes the same messages as one frame of synced leaves: with
+// the delegations as they were before the first message (src/sync.mjs).
+const frame = run("live", "cache-frame", "data-frame", { FRAME: "1" });
 const sorted = (rows) =>
   [...rows].sort((a, b) => (a.signer < b.signer ? -1 : 1));
 
@@ -106,6 +116,10 @@ test("the live node credits by the delegations", (t) => {
 test("a cache built again from the trie credits messages like the live node", (t) => {
   t.is(rebuilt.delegations, live.delegations);
   t.deepEqual(rebuilt, live);
+});
+
+test("messages synced in one frame with their delegations are credited like the live node", (t) => {
+  t.deepEqual(frame, live);
 });
 
 test.after.always(() => {

@@ -41,6 +41,7 @@ import { isMembership, TYPES as MEMBERSHIP_TYPES } from "./memberships.mjs";
 import {
   verify as verifyDelegation,
   resolve as attribute,
+  HISTORY,
 } from "./delegations.mjs";
 import * as registry from "./chainstate/registry.mjs";
 import * as sequencer from "./sequencer.mjs";
@@ -598,6 +599,14 @@ async function _add({
   synching = false,
   metadb = upvotes,
 }) {
+  // NOTE: A caller takes the delegations before its message waits in the
+  // queue, and sync (src/sync.mjs) takes them once for a whole frame of
+  // leaves. A delegation or revocation ahead in the queue has changed them
+  // by now: with the caller's object, a key's messages dated after its
+  // revocation in the same frame counted for the identity that revoked it,
+  // and those after its delegation for the key itself. So the registry's
+  // delegations are read again here, inside the queue.
+  if (delegations?.[HISTORY]) delegations = await registry.delegations();
   const address =
     message.type === "delegation"
       ? await verifyDelegation(message)
