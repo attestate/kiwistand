@@ -560,23 +560,31 @@ export function countEngagements(hrefs) {
   return result;
 }
 
-// How many links `identity` submitted or upvoted with messages dated at or
-// before `until` (unix seconds).
+// How many links `identity` submitted or upvoted with its own messages.
 // NOTE: This doesn't ask which amplify message of a link is its submission:
 // a node holds the first one it got as the submission, a node that builds
 // its cache from the trie holds the earliest-dated one, and anyone can sign
-// an amplify with an old timestamp. An identity's own messages are the same
-// on every node that has them, and the number only grows as messages arrive.
-export function amplifiedLinks(identity, until) {
+// an amplify with an old timestamp.
+// NOTE: It doesn't ask for the messages' timestamps either. A node keeps one
+// amplify per identity and link, the first it gets, and refuses any other for
+// good (see passes() in src/store.mjs). An identity that signs two amplifies
+// of one link with different timestamps leaves one on some nodes and the
+// other on the rest, so a count up to a point in time between the two isn't
+// the same everywhere. The number of links is.
+// NOTE: Mini app upvotes (storeMiniAppUpvote) are rows of this node's cache
+// only. They aren't in the trie and no other node has them, so they don't
+// count.
+export function amplifiedLinks(identity) {
   return db
     .prepare(
       `SELECT COUNT(*) AS n FROM (
-         SELECT href FROM submissions WHERE identity = ? AND timestamp <= ?
+         SELECT href FROM submissions WHERE identity = ?
          UNION
-         SELECT href FROM upvotes WHERE identity = ? AND timestamp <= ?
+         SELECT href FROM upvotes
+           WHERE identity = ? AND signer NOT LIKE 'miniapp:%'
        )`,
     )
-    .get(identity, until, identity, until).n;
+    .get(identity, identity).n;
 }
 
 // Calculate karma directly from SQLite database

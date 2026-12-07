@@ -3,7 +3,8 @@
 // amplify message of a link a node holds as its submission: that differs
 // between a node that got the messages live and one that got them in trie
 // order (a cache rebuild, a sync), and anyone can sign an amplify with an old
-// timestamp.
+// timestamp. Nor on which of two amplifies of one link by the identity a node
+// holds, nor on upvotes that only one node has (mini app upvotes).
 import { env } from "process";
 import { rm } from "fs/promises";
 import { join } from "path";
@@ -24,6 +25,7 @@ import {
   countAnonJoins,
   initializeLtCache,
   linkOf,
+  storeMiniAppUpvote,
 } from "../src/cache.mjs";
 import { secretFromKey } from "../src/web/src/semaphore-secret.mjs";
 import { identityFromSecret } from "../src/web/src/anon-core.mjs";
@@ -144,10 +146,130 @@ test.serial(
     const { refused } = await freshNode("dbtestJoinGateB", sent, delegations);
     t.deepEqual(refused, []);
     t.is(countAnonJoins(), 1);
-    t.is(anon.karmaAt(member.address, base + 200), ANON_MIN_KARMA);
-    // Messages after the join's timestamp don't count, and a newcomer is
-    // still refused.
-    t.is(anon.karmaAt(member.address, base + 99), 0);
-    t.is(anon.karmaAt(Wallet.createRandom().address, base + 200), 0);
+    t.is(anon.karmaAt(member.address), ANON_MIN_KARMA);
+    // A newcomer is still refused.
+    t.is(anon.karmaAt(Wallet.createRandom().address), 0);
   },
 );
+
+async function node(dir) {
+  wipeCache();
+  env.DATA_DIR = dir;
+  await rm(dir, { recursive: true, force: true });
+  return await store.create();
+}
+
+const amplifyBy = async (signer, title, href, timestamp) =>
+  await id.sign(
+    signer,
+    id.create(title, href, "amplify", timestamp),
+    EIP712_MESSAGE,
+  );
+
+const joinBy = async (member, timestamp) =>
+  await id.sign(
+    member,
+    {
+      commitment: identityOf(member).commitment.toString(),
+      type: "anon-join",
+      timestamp,
+    },
+    EIP712_ANON_JOIN,
+  );
+
+async function deliver(trie, messages, synching) {
+  const refused = [];
+  for (const message of messages) {
+    try {
+      await store.add(trie, message, null, {}, synching);
+    } catch (err) {
+      refused.push(message);
+    }
+  }
+  return refused;
+}
+
+test.serial(
+  "two amplifies of one link, dated around the join, don't split the nodes",
+  async (t) => {
+    const now = Math.floor(Date.now() / 1000);
+    const run = `${now}-${Math.random().toString(16).slice(2)}`;
+    const member = Wallet.createRandom();
+    const common = [];
+    for (let i = 0; i < ANON_MIN_KARMA - 1; i++) {
+      common.push(
+        await amplifyBy(
+          member,
+          `Story ${i}`,
+          `https://example.com/two-${run}-${i}`,
+          now - 200 + i,
+        ),
+      );
+    }
+    // The tenth link, signed twice: once dated before the join, once after.
+    // A node keeps the one it gets first and refuses the other for good.
+    const link = `https://example.com/two-${run}-tenth`;
+    const early = await amplifyBy(member, "Tenth", link, now - 100);
+    const late = await amplifyBy(member, "Tenth", link, now - 10);
+    const join = await joinBy(member, now - 50);
+
+    let trie = await node("dbtestJoinGateA");
+    t.deepEqual(await deliver(trie, [...common, early, late, join], false), [
+      late,
+    ]);
+    t.is(countAnonJoins(), 1);
+    const roots = anon.validRoots(now + 1000);
+
+    // The other node got the later one first. It must take the join too.
+    trie = await node("dbtestJoinGateB");
+    t.deepEqual(await deliver(trie, [...common, late, early, join], false), [
+      early,
+    ]);
+    t.is(countAnonJoins(), 1);
+    t.deepEqual(anon.validRoots(now + 1000), roots);
+  },
+);
+
+test.serial("mini app upvotes don't count for a join", async (t) => {
+  const now = Math.floor(Date.now() / 1000);
+  const run = `${now}-${Math.random().toString(16).slice(2)}`;
+  const author = Wallet.createRandom();
+  const member = Wallet.createRandom();
+  const stories = [];
+  for (let i = 0; i < ANON_MIN_KARMA; i++) {
+    stories.push(
+      await amplifyBy(
+        author,
+        `Story ${i}`,
+        `https://example.com/mini-${run}-${i}`,
+        now - 5000 + i,
+      ),
+    );
+  }
+
+  // Only the node that serves the mini app has these upvotes. If they made
+  // the member eligible there, no other node would take the join.
+  const trie = await node("dbtestJoinGateA");
+  t.deepEqual(await deliver(trie, stories, false), []);
+  for (const [i, story] of stories.entries()) {
+    await storeMiniAppUpvote({
+      fid: 4242,
+      href: story.href,
+      title: story.title,
+      timestamp: now - 4000 + i,
+      walletAddress: member.address,
+    });
+  }
+  t.is(anon.status(member.address).karma, 0);
+  const join = await joinBy(member, now - 50);
+  t.deepEqual(await deliver(trie, [join], false), [join]);
+  t.is(countAnonJoins(), 0);
+
+  // Its own upvotes do.
+  const own = [];
+  for (const [i, story] of stories.entries()) {
+    own.push(await amplifyBy(member, story.title, story.href, now - 3000 + i));
+  }
+  t.deepEqual(await deliver(trie, [...own, join], false), []);
+  t.is(countAnonJoins(), 1);
+});
