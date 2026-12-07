@@ -208,11 +208,12 @@ test.serial("anonymous upvotes end to end through store.add", async (t) => {
     await submit(newcomer, `Story ${i}`, `https://example.com/anon-${run}-new-${i}`, base + 10 + i);
   }
 
-  // Eligibility: too little karma, or karma that came after the join.
+  // Eligibility: too few links, or none.
   await t.throwsAsync(() => joinGroup(newcomer, identityOf(newcomer).commitment, base + 100), {
     message: /has submitted or upvoted 9 links, needs 10 to join/,
   });
-  await t.throwsAsync(() => joinGroup(members[0], identityOf(members[0]).commitment, base + 5), {
+  const nobody = Wallet.createRandom();
+  await t.throwsAsync(() => joinGroup(nobody, identityOf(nobody).commitment, base + 100), {
     message: /has submitted or upvoted 0 links/,
   });
   t.is(countAnonJoins(), 0);
