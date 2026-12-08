@@ -289,6 +289,7 @@ export function isDeletion(message) {
 
 let deletionsReady = false;
 let deletedStmt;
+let deletedCommentStmt;
 function ensureDeletions() {
   if (deletionsReady) return;
   db.exec(`
@@ -299,10 +300,63 @@ function ensureDeletions() {
       PRIMARY KEY (target_id, identity)
     );
   `);
+  // NOTE: A message's id contains its signature, and one signature can be
+  // written in many ways that all recover the same signer (upper case hex, a
+  // last byte of 0/1 for 27/28, the short form, the other s). Each spelling
+  // is another message with another id. A deletion names one id, so anyone
+  // could take a deleted comment from the trie, respell its signature and
+  // send it again: it came back under its author's name on every node, with
+  // no key needed. Upvotes, stories and reactions can't be sent twice (their
+  // markers in src/store.mjs); comments can. So a deleted comment is also
+  // remembered by what its author signed, and no spelling of it is shown.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS deleted_comments (
+      identity TEXT NOT NULL,
+      submission_id TEXT NOT NULL,
+      timestamp INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      PRIMARY KEY (identity, submission_id, timestamp, title)
+    );
+  `);
   deletedStmt = db.prepare(
     `SELECT 1 FROM deletions WHERE target_id = ? AND lower(identity) = lower(?)`,
   );
+  deletedCommentStmt = db.prepare(
+    `SELECT 1 FROM deleted_comments
+     WHERE identity = lower(?) AND submission_id = ? AND timestamp = ? AND title = ?`,
+  );
   deletionsReady = true;
+}
+
+// Whether the author deleted a comment with this signed content, under
+// whichever id.
+export function isDeletedComment({ identity, href, timestamp, title }) {
+  ensureDeletions();
+  return !!deletedCommentStmt.get(identity, href, timestamp, title);
+}
+
+// Remembers a deleted comment by its signed content and removes the copies
+// of it that are already here (with the reactions on them). Returns the ids
+// of the removed copies.
+function deleteCommentCopies({ identity, href, timestamp, title }) {
+  ensureDeletions();
+  db.prepare(
+    `INSERT OR IGNORE INTO deleted_comments (identity, submission_id, timestamp, title)
+     VALUES (lower(?), ?, ?, ?)`,
+  ).run(identity, href, timestamp, title);
+  const copies = db
+    .prepare(
+      `SELECT id FROM comments
+       WHERE submission_id = ? AND timestamp = ? AND title = ?
+         AND lower(identity) = lower(?)`,
+    )
+    .all(href, timestamp, title, identity)
+    .map(({ id }) => id);
+  for (const id of copies) {
+    db.prepare(`DELETE FROM reactions WHERE comment_id = ?`).run(id);
+    db.prepare(`DELETE FROM comments WHERE id = ?`).run(id);
+  }
+  return copies;
 }
 
 // Whether the message's author deleted it. Kept separately so a message that
@@ -368,8 +422,16 @@ function applyDeletion(targetId, identity, timestamp) {
     if (target.kind === "reaction") {
       db.prepare(`DELETE FROM reactions WHERE id = ?`).run(targetId);
     } else if (target.kind === "comment") {
+      const comment = db
+        .prepare(
+          `SELECT submission_id AS href, timestamp, title, identity
+           FROM comments WHERE id = ?`,
+        )
+        .get(targetId);
       db.prepare(`DELETE FROM reactions WHERE comment_id = ?`).run(targetId);
       db.prepare(`DELETE FROM comments WHERE id = ?`).run(targetId);
+      // The same comment under other ids, see ensureDeletions.
+      deleteCommentCopies(comment);
     } else if (target.kind === "upvote") {
       db.prepare(`DELETE FROM upvotes WHERE id = ?`).run(targetId);
     } else if (target.kind === "story") {
@@ -1534,7 +1596,15 @@ export function insertMessage(message) {
     return applyDeletion(href, identity, timestamp);
   } else if (type === "comment") {
     // A message its author already deleted (the deletion synced in first).
-    if (isDeleted(`kiwi:0x${index}`, identity)) return null;
+    if (isDeleted(`kiwi:0x${index}`, identity)) {
+      // NOTE: When a cache is rebuilt, the deletions are applied before the
+      // comments (rebuildOrder), so the deleted comment's content is only
+      // known here. Its other spellings may have been inserted before it.
+      if (!isReactionComment(title)) {
+        deleteCommentCopies({ identity, href, timestamp, title });
+      }
+      return null;
+    }
 
     if (isReactionComment(title)) {
       // Insert reaction
@@ -1557,6 +1627,9 @@ export function insertMessage(message) {
       }
       return;
     }
+
+    // A copy of a comment its author deleted, see ensureDeletions.
+    if (isDeletedComment({ identity, href, timestamp, title })) return null;
 
     // Insert comment
     const insertComment = db.prepare(
