@@ -31,6 +31,7 @@ import {
   ANON_MIN_KARMA,
   ANON_ROOT_HISTORY,
   ANON_ROOT_SETTLE_SECS,
+  ANON_JOIN_MAX_AGE_SECS,
 } from "./constants.mjs";
 import {
   getAnonJoins,
@@ -149,13 +150,28 @@ export function validRoots(timestamp, states = current().states) {
 }
 
 // The group clients should prove against now: all joins that have settled.
+// NOTE: The group is kept until a join arrives or settles. It was rebuilt on
+// every call, one Poseidon hash chain per member (about 0.7 ms each, 2 to 5
+// seconds for 3,000 members), synchronously, in the process that also takes
+// messages and syncs. GET /api/v1/anon/group needs no key, so a few requests
+// a second kept a node from doing anything else.
+let served = { memo: null, settled: -1, result: null };
 export function settledGroup(now = Math.floor(Date.now() / 1000)) {
-  const { joins } = current();
+  const state = current();
+  const { joins } = state;
   const cutoff = now - ANON_ROOT_SETTLE_SECS;
   const settled = joins.filter((join) => join.timestamp <= cutoff);
+  if (served.memo === state && served.settled === settled.length) {
+    return served.result;
+  }
+  const result = buildSettledGroup(joins, settled);
+  served = { memo: state, settled: settled.length, result };
+  return result;
+}
+
+function buildSettledGroup(joins, settled) {
   // NOTE: Who is dropped is decided from all joins, as in validRoots, not
-  // from the settled ones. A second join that hasn't settled yet (and a
-  // synced one may be dated years ahead, so it never does) already removes
+  // from the settled ones. A second join that hasn't settled yet already removes
   // its identity from every root an upvote may be proven against. Served with
   // that identity still in it, this group had a root no node accepted, and
   // one member with two joins kept everybody's anonymous upvotes from going
@@ -206,9 +222,11 @@ export function checkJoin(message, identity, synching = false) {
   // before its first one: replay() would make that the identity's leaf, and
   // the fresh nullifier would allow another vote on a story it already voted
   // for. Synced joins are old by nature, so only live ones are bounded.
+  // NOTE: The bound is shorter than the settle window, see
+  // ANON_JOIN_MAX_AGE_SECS in src/constants.mjs.
   if (
     !synching &&
-    message.timestamp < Math.floor(Date.now() / 1000) - ANON_ROOT_SETTLE_SECS
+    message.timestamp < Math.floor(Date.now() / 1000) - ANON_JOIN_MAX_AGE_SECS
   ) {
     throw new Error("anon-join: timestamp is too far in the past");
   }

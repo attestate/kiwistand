@@ -61,9 +61,9 @@ test.after.always(async () => {
 
 // An identity that joined with two commitments has no leaf (see anon.replay).
 // The group served to clients left it in until its second join had settled,
-// and a synced join can be dated years ahead.
+// which takes ANON_ROOT_SETTLE_SECS.
 test.serial(
-  "the served group is one upvotes are accepted against, also after a second join dated ahead",
+  "the served group is one upvotes are accepted against, also after a second join that hasn't settled",
   async (t) => {
     env.DATA_DIR = "dbtestAnonServed";
     await rm("dbtestAnonServed", { recursive: true, force: true });
@@ -116,7 +116,13 @@ test.serial(
     t.is(anon.settledGroup(now).group.size, 3);
 
     const other = new Identity(new Uint8Array(32).fill(7)).commitment;
-    await joinGroup(twice, other, now + 10 * 365 * 86400);
+    // NOTE: Years ahead it isn't taken any more (ANON_MAX_AHEAD_SECS); dated
+    // now it hasn't settled either.
+    await t.throwsAsync(
+      () => joinGroup(twice, other, now + 10 * 365 * 86400),
+      { message: /in the future/ },
+    );
+    await joinGroup(twice, other, now);
 
     const { group } = anon.settledGroup(now);
     t.is(group.size, 2);
