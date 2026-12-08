@@ -77,6 +77,20 @@ export const ANON_ROOT_HISTORY = 16;
 // join that's still propagating between nodes can't make them disagree on
 // which roots are valid.
 export const ANON_ROOT_SETTLE_SECS = 300;
+// How far ahead of a node's clock an anonymous message may be dated, live or
+// synced, and how far back a live join may be dated.
+// NOTE: The roots of an upvote dated T come from the joins dated up to
+// T - ANON_ROOT_SETTLE_SECS, and no such join may still arrive live once a
+// node has taken the upvote. A live upvote could be dated 60 seconds ahead
+// (MAX_TIMESTAMP_DELTA_SECS) and a live join ANON_ROOT_SETTLE_SECS back, so
+// for up to a minute it could: 17 joins dated T - 300, sent right after an
+// upvote dated a minute ahead, pushed the upvote's root out of the last 16.
+// The nodes that had taken the upvote kept counting it, and every node that
+// got it later refused it for good. The two windows must not meet:
+// ANON_JOIN_MAX_AGE_SECS + ANON_MAX_AHEAD_SECS < ANON_ROOT_SETTLE_SECS, with
+// a minute to spare for clocks and delivery.
+export const ANON_MAX_AHEAD_SECS = 60;
+export const ANON_JOIN_MAX_AGE_SECS = 180;
 // Anonymous upvotes are stored in the cache's upvotes table under this
 // identity, so they count for ranking and for the submitter's karma but give
 // no one curator credit.

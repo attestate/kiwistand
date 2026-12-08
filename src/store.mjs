@@ -30,6 +30,7 @@ import { purgeCache, invalidateActivityCaches } from "./cloudflarePurge.mjs";
 import { insertMessage, isReactionComment, normalizeLink } from "./cache.mjs";
 import { triggerNotification } from "./subscriptions.mjs";
 import * as anon from "./anon.mjs";
+import { ANON_TYPES, ANON_MAX_AHEAD_SECS } from "./constants.mjs";
 
 const maxReaders = 500;
 
@@ -555,6 +556,19 @@ async function _add({
   const maxTimestampSecs = nowSecs + toleranceSecs;
   if (!synching && message.timestamp >= maxTimestampSecs) {
     const err = `Message timestamp is more than "${toleranceSecs}" seconds in the future and so message is dropped: "${message.timestamp}"`;
+    log(err);
+    throw new Error(err);
+  }
+
+  // NOTE: Also while synching, see ANON_MAX_AHEAD_SECS in src/constants.mjs:
+  // a synced upvote dated years ahead was taken, and stayed open to every
+  // join until then, each of which moves the roots it is checked against on
+  // the nodes that get it later.
+  if (
+    ANON_TYPES.includes(message.type) &&
+    message.timestamp >= nowSecs + ANON_MAX_AHEAD_SECS
+  ) {
+    const err = `Anonymous message timestamp is more than "${ANON_MAX_AHEAD_SECS}" seconds in the future and so message is dropped: "${message.timestamp}"`;
     log(err);
     throw new Error(err);
   }
