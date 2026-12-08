@@ -31,6 +31,42 @@ let kzg;
 // A commit waits while the base fee is above this.
 export const MAX_BASE_FEE = parseGwei("20");
 
+// What one commit can carry. A transaction takes six blobs, which hold
+// 761,855 bytes the way viem's toBlobs fills them (31 bytes per field
+// element, one byte to end the data); above that toBlobs throws. Every ID is
+// 32 bytes of calldata, about 1,300 gas, and a transaction's gas is capped
+// (EIP-7825: 16.7M).
+// NOTE: Without these limits, a commit was every message since the last one.
+// Messages are free: about 110 comments with 10,000 random characters each
+// (or several thousand small messages) made a batch no transaction can
+// carry. toBlobs threw, the commit wasn't sent, and every later tick built
+// the same batch plus what came since: the sequencer never committed again.
+// Nodes then count no message as late (commits.late), so a stolen or revoked
+// key could date its messages back to that point for good.
+export const MAX_BLOB_BYTES = 6 * 4096 * 31 - 1;
+export const MAX_IDS = 4000;
+
+// The longest start of `batch` that fits one commit, and its blob.
+export function fit(batch, maxBytes = MAX_BLOB_BYTES, maxIds = MAX_IDS) {
+  let fitting = batch.slice(0, maxIds);
+  // NOTE: Compressing is slow, so not more is tried than could fit even if
+  // it compressed twenty-fold.
+  let size = 0;
+  const end = fitting.findIndex(
+    ({ canonical }) => (size += canonical.length) > maxBytes * 20,
+  );
+  if (end > 0) fitting = fitting.slice(0, end);
+  let blob = commits.pack(fitting.map(({ canonical }) => canonical));
+  while (blob.length > maxBytes && fitting.length > 1) {
+    fitting = fitting.slice(0, Math.ceil(fitting.length / 2));
+    blob = commits.pack(fitting.map(({ canonical }) => canonical));
+  }
+  return { fitting, blob };
+}
+
+// Whether the last commit left messages for the next one (see tick).
+let backlog = false;
+
 export function enabled() {
   return Boolean(env.SEQUENCER_PRIVATE_KEY);
 }
@@ -97,10 +133,13 @@ export async function next(messages, chain, snapshot) {
     );
   if (!batch.length) return null;
 
+  // The rest waits for the next commit, in the same order.
+  const { fitting, blob } = fit(batch);
   return {
-    root: await commits.root(trie, batch),
-    ids: batch.map(({ id }) => id),
-    blob: commits.pack(batch.map(({ canonical }) => canonical)),
+    root: await commits.root(trie, fitting),
+    ids: fitting.map(({ id }) => id),
+    blob,
+    more: batch.length - fitting.length,
   };
 }
 
@@ -194,8 +233,21 @@ export async function tick(trie, chain, rpc, now = Date.now()) {
   const last = chain.filter(({ sequencer }) => sequencer).at(-1);
   if (!enabled() || !last) return null;
   const hour = Math.floor(now / 1000 / 3600) * 3600;
-  if (last.time >= hour) return null;
+  // NOTE: While messages are left over from the last commit, the next one
+  // doesn't wait for the hour: at one commit an hour, a backlog of many
+  // commits would hold everyone's new messages back past the hour they have
+  // to be listed in (commits.late).
+  if (last.time >= hour && !backlog) return null;
   const commit = await next(await commits.held(trie), chain);
-  if (!commit) return null;
-  return await send(commit, rpc);
+  if (!commit) {
+    backlog = false;
+    return null;
+  }
+  const hash = await send(commit, rpc);
+  if (hash) {
+    backlog = commit.more > 0;
+    if (backlog)
+      log(`sequencer: ${commit.more} messages wait for the next commit`);
+  }
+  return hash;
 }
