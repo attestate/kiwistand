@@ -1551,6 +1551,10 @@ export function addCompoundIndexes() {
   }
 }
 
+// Puts a message into the cache. Returns null if the cache leaves it out:
+// a message its author deleted, a copy of a deleted comment, or a comment
+// that couldn't be inserted. store.mjs then notifies nobody about it. For a
+// deletion, returns what it removed (applyDeletion).
 export function insertMessage(message) {
   const { type, href, index, title, timestamp, signature, signer, identity } =
     message;
@@ -1646,6 +1650,7 @@ export function insertMessage(message) {
       );
     } catch (err) {
       log(`Failing to insert comment "${title}", error: "${err.toString()}"`);
+      return null;
     }
   } else {
     throw new Error("Unsupported message type");
