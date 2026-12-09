@@ -438,7 +438,19 @@ async function atomicPut(trie, message, identity, delegations) {
         return { index, canonical };
       }
 
-      insertMessage(enhancedMessage);
+      // NOTE: insertMessage returns null for a message the cache doesn't
+      // show: one its author deleted (the deletion synced in first), or a
+      // copy of a deleted comment with its signature written another way
+      // (see deleted_comments in cache.mjs). It's in the trie, but nobody is
+      // told about it. Without this, anyone could send such a copy, with no
+      // key, as often as there are spellings, and every time the story's
+      // author and everyone in the thread got a push notification and an
+      // email "<author> replied" with the deleted text.
+      const inserted = insertMessage(enhancedMessage);
+      if (inserted === null) {
+        log(`Stored message with index "${index}", which the cache leaves out`);
+        return { index, canonical };
+      }
 
       // Only purge cache for regular comments, not for upvotes or emoji reactions
       if (message.type === "comment") {

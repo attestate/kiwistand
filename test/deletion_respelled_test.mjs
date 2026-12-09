@@ -180,3 +180,81 @@ test.serial(
     }
   },
 );
+
+// NOTE: store.mjs sends the notifications and emails of a comment unless
+// insertMessage returns null for it. So it has to for every message of a
+// deleted comment: its copies after the deletion, and the comment itself
+// when the deletion was there first.
+test.serial(
+  "the cache reports a deleted comment and its copies as left out",
+  (t) => {
+    const first = "0x3333333333333333333333333333333333333333";
+    const second = "0x4444444444444444444444444444444444444444";
+    const by = (identity) => ({ signer: identity, identity });
+    const hex = (seed) => `9${seed}`.padEnd(72, "0");
+    const ref = (seed) => `kiwi:0x${hex(seed)}`;
+    const comment = (seed, title, timestamp, identity) => ({
+      type: "comment",
+      href: ref("a1"),
+      index: hex(seed),
+      title,
+      timestamp,
+      ...by(identity),
+    });
+    cache.insertMessage({
+      type: "amplify",
+      href: "https://example.com/respelled-left-out",
+      index: hex("a1"),
+      title: "A story",
+      timestamp: 1000,
+      ...by(first),
+    });
+
+    // A comment that's shown isn't reported as left out.
+    t.not(
+      cache.insertMessage(comment("c1", "something I regret", 1010, second)),
+      null,
+    );
+    cache.insertMessage({
+      type: "delete",
+      href: ref("c1"),
+      index: hex("d1"),
+      timestamp: 1020,
+      ...by(second),
+    });
+    // Its copies, after the deletion.
+    t.is(
+      cache.insertMessage(comment("c2", "something I regret", 1010, second)),
+      null,
+    );
+    // Other comments aren't.
+    t.not(
+      cache.insertMessage(comment("c3", "something else", 1010, second)),
+      null,
+    );
+    t.not(
+      cache.insertMessage(comment("c4", "something I regret", 1010, first)),
+      null,
+    );
+
+    // The deletion first (synced), then the comment and a copy.
+    cache.insertMessage({
+      type: "delete",
+      href: ref("c5"),
+      index: hex("d2"),
+      timestamp: 1040,
+      ...by(second),
+    });
+    t.is(cache.insertMessage(comment("c5", "too late", 1030, second)), null);
+    t.is(cache.insertMessage(comment("c6", "too late", 1030, second)), null);
+
+    // A comment the cache can't insert (no such story).
+    t.is(
+      cache.insertMessage({
+        ...comment("c7", "nowhere", 1050, second),
+        href: ref("ff"),
+      }),
+      null,
+    );
+  },
+);
