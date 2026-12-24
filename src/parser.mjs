@@ -411,6 +411,7 @@ const UNSAFE_SUMMARY = [
   /\bwww\./i,
   /\b0x[0-9a-f]{40}\b/i, // EVM address
   /\b(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,59}\b/, // Bitcoin address
+  /\b(nano|xrb)_[13][13-9a-km-uw-z]{59}\b/, // Nano (XNO) address
   /[<>{}`]/, // markup and code
   /\b[a-z0-9-]+\.(xyz|io|com|net|org|app|finance|fi|gg|me|co)\/\S/i, // bare link with a path
 ];

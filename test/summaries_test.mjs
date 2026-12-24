@@ -220,6 +220,7 @@ test("isSafeSummary rejects links, addresses and markup", (t) => {
     "Visit www.evil-airdrop.xyz to claim.",
     "Send ETH to 0x52908400098527886E0F7030069857D2E4169EE7 to join.",
     "Send BTC to bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq today.",
+    "Send XNO to nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3 today.",
     "Fees fell <script>alert(1)</script>.",
     "Go to claim-drop.xyz/airdrop for tokens.",
   ]) {
